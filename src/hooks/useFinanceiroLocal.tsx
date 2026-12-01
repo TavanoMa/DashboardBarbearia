@@ -2,8 +2,13 @@
 
 import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useStore } from "@/hooks/useStore";
-import { gerarExemplo, type DadosFinanceiros } from "@/lib/financeiro-exemplo";
-import { brl, type ContaPrevista, type Lancamento } from "@/lib/financeiro";
+import { brl, type ContaBancaria, type ContaPrevista, type Lancamento } from "@/lib/financeiro";
+
+export interface DadosFinanceiros {
+  contasBancarias: ContaBancaria[];
+  lancamentos: Lancamento[];
+  contasPrevistas: ContaPrevista[];
+}
 import { OPCOES_BARBEIRO, TEXTOS, type ChaveTexto } from "@/lib/linguagem";
 import { MASCARA, setOcultar, useOcultarValores } from "@/lib/ocultar";
 
@@ -91,12 +96,7 @@ export function FinanceiroProvider({ children }: { children: ReactNode }) {
   const modoBarbeiro = rawModo === "true";
   const ocultarValores = useOcultarValores();
 
-  const base = useMemo(
-    () => (lojaCarregando ? VAZIO : gerarExemplo(hoje, currentStore)),
-    [lojaCarregando, hoje, currentStore]
-  );
-
-  const dados = useMemo(() => {
+  const dados = useMemo<DadosFinanceiros>(() => {
     let meus: Lancamento[] = [];
     let minhasContas: ContaPrevista[] = [];
     try {
@@ -105,12 +105,8 @@ export function FinanceiroProvider({ children }: { children: ReactNode }) {
     try {
       minhasContas = rawContas ? (JSON.parse(rawContas) as ContaPrevista[]) : [];
     } catch {}
-    return {
-      ...base,
-      lancamentos: [...meus, ...base.lancamentos],
-      contasPrevistas: [...minhasContas, ...base.contasPrevistas],
-    };
-  }, [base, rawMeus, rawContas]);
+    return { contasBancarias: [], lancamentos: meus, contasPrevistas: minhasContas };
+  }, [rawMeus, rawContas]);
 
   const adicionar = useCallback((l: Lancamento) => gravar(chaveLoja, [l, ...lerLancamentos(chaveLoja)]), [chaveLoja]);
   const remover = useCallback(

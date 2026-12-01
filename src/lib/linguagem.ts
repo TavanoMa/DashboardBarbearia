@@ -216,7 +216,7 @@ export const TEXTOS = {
   b_categoria: ["Por categoria", "Com o que você gasta"],
   b_impacto: ["Por impacto", "Dá para cortar?"],
   b_gera: ["Gera receita?", "Ajuda a ganhar dinheiro?"],
-  exemplo_aviso: ["Dados de exemplo para demonstração. Os lançamentos que você registrar ficam salvos neste navegador.", "Números de exemplo. O que você registrar fica salvo aqui."],
+  exemplo_aviso: ["Os lançamentos que você registrar ficam salvos neste navegador.", "O que você registrar aqui fica salvo nesse computador."],
 } as const satisfies Record<string, readonly [string, string]>;
 
 export type ChaveTexto = keyof typeof TEXTOS;
