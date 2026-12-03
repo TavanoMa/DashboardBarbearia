@@ -6,6 +6,7 @@ import Header from "@/components/Header";
 import ModoBarbeiroToggle from "@/components/ModoBarbeiroToggle";
 import Pill from "@/components/financeiro/Pill";
 import MesSelect from "@/components/financeiro/MesSelect";
+import ModoEntradasSelect from "@/components/financeiro/ModoEntradasSelect";
 import { useFinanceiroLocal } from "@/hooks/useFinanceiroLocal";
 import {
   CAIXA_MINIMO,
@@ -102,7 +103,7 @@ export default function FluxoCaixaPage() {
     <>
       {header}
       <main className="flex-1 p-4 sm:p-6 space-y-5 overflow-auto">
-        <p className="text-xs text-muted">{t("exemplo_aviso")}</p>
+        <ModoEntradasSelect />
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <Card

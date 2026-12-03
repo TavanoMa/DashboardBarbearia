@@ -5,6 +5,8 @@ import { ArrowDown, ArrowUp, Trash2, Wallet } from "lucide-react";
 import Header from "@/components/Header";
 import ModoBarbeiroToggle from "@/components/ModoBarbeiroToggle";
 import MesSelect from "@/components/financeiro/MesSelect";
+import ModoEntradasSelect from "@/components/financeiro/ModoEntradasSelect";
+import { ehAutomatica } from "@/lib/entradas-appbarber";
 import { useFinanceiroLocal } from "@/hooks/useFinanceiroLocal";
 import {
   CANAIS,
@@ -204,7 +206,7 @@ export default function LancamentosPage() {
     <>
       {header}
       <main className="flex-1 p-4 sm:p-6 space-y-5 overflow-auto">
-        <p className="text-xs text-muted">{t("exemplo_aviso")}</p>
+        <ModoEntradasSelect />
 
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex gap-1.5 p-1 rounded-xl bg-card-bg border border-card-border w-full sm:w-fit" role="tablist">
@@ -401,7 +403,7 @@ export default function LancamentosPage() {
                         <td className={`${tdCls} text-muted`}>{l.forma}</td>
                         <td className={`${tdCls} text-muted`}>{op(l.canal)}</td>
                         <td className={`${tdCls} text-muted`}>{l.conta}</td>
-                        <td className="px-2 py-2.5 text-right"><BotaoRemover visivel={!l.exemplo} onClick={() => remover(l.id)} label={t("remover")} /></td>
+                        <td className="px-2 py-2.5 text-right"><BotaoRemover visivel={!ehAutomatica(l.id)} onClick={() => remover(l.id)} label={t("remover")} /></td>
                       </tr>
                     ))}
                   </tbody>
@@ -438,7 +440,7 @@ export default function LancamentosPage() {
                         <td className={`${tdCls} text-muted`}>{l.forma}</td>
                         <td className={`${tdCls} text-muted`}>{op(l.responsavel)}</td>
                         <td className={`${tdCls} text-muted`}>{op(l.impacto)}</td>
-                        <td className="px-2 py-2.5 text-right"><BotaoRemover visivel={!l.exemplo} onClick={() => remover(l.id)} label={t("remover")} /></td>
+                        <td className="px-2 py-2.5 text-right"><BotaoRemover visivel={!ehAutomatica(l.id)} onClick={() => remover(l.id)} label={t("remover")} /></td>
                       </tr>
                     ))}
                   </tbody>

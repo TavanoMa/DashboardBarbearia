@@ -1,16 +1,24 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useStore } from "@/hooks/useStore";
 import { brl, type ContaBancaria, type ContaPrevista, type Lancamento } from "@/lib/financeiro";
+import {
+  catalogoProdutos,
+  comandasParaEntradas,
+  MODO_PADRAO,
+  MODOS,
+  type ModoEntradas,
+} from "@/lib/entradas-appbarber";
+import type { ComandaDetalhe } from "@/lib/types";
+import { OPCOES_BARBEIRO, TEXTOS, type ChaveTexto } from "@/lib/linguagem";
+import { MASCARA, setOcultar, useOcultarValores } from "@/lib/ocultar";
 
 export interface DadosFinanceiros {
   contasBancarias: ContaBancaria[];
   lancamentos: Lancamento[];
   contasPrevistas: ContaPrevista[];
 }
-import { OPCOES_BARBEIRO, TEXTOS, type ChaveTexto } from "@/lib/linguagem";
-import { MASCARA, setOcultar, useOcultarValores } from "@/lib/ocultar";
 
 interface FinanceiroContextValue {
   pronto: boolean;
@@ -29,10 +37,17 @@ interface FinanceiroContextValue {
   cifraNum: (n: number) => string;
   t: (k: ChaveTexto) => string;
   op: (valor: string) => string;
+  /** Como as vendas do AppBarber viram lançamentos. */
+  modoEntradas: ModoEntradas;
+  setModoEntradas: (m: ModoEntradas) => void;
+  /** Vendas do AppBarber ainda carregando. */
+  carregandoEntradas: boolean;
+  erroEntradas: string | null;
 }
 
 const VAZIO: DadosFinanceiros = { contasBancarias: [], lancamentos: [], contasPrevistas: [] };
 const CHAVE_MODO = "cacique_modo_barbeiro";
+const CHAVE_MODO_ENTRADAS = "cacique_modo_entradas";
 const numBr = (n: number) => n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace("-", "−");
 const FinanceiroContext = createContext<FinanceiroContextValue | null>(null);
 
@@ -93,8 +108,59 @@ export function FinanceiroProvider({ children }: { children: ReactNode }) {
   const rawModo = useSyncExternalStore(assinar, () => ler(CHAVE_MODO), () => null);
   const rawMeus = useSyncExternalStore(assinar, () => ler(chaveLoja), () => null);
   const rawContas = useSyncExternalStore(assinar, () => ler(chaveContas), () => null);
+  const rawModoEntradas = useSyncExternalStore(assinar, () => ler(CHAVE_MODO_ENTRADAS), () => null);
   const modoBarbeiro = rawModo === "true";
   const ocultarValores = useOcultarValores();
+  // gravar() serializa com JSON.stringify, então a string vem entre aspas.
+  const modoEntradas = useMemo<ModoEntradas>(() => {
+    if (!rawModoEntradas) return MODO_PADRAO;
+    try {
+      const v = JSON.parse(rawModoEntradas);
+      return MODOS.some((m) => m.valor === v) ? (v as ModoEntradas) : MODO_PADRAO;
+    } catch {
+      return MODO_PADRAO;
+    }
+  }, [rawModoEntradas]);
+
+  // Vendas do AppBarber (cortes e produtos) — viram entradas automáticas.
+  const [vendas, setVendas] = useState<{ comandas: ComandaDetalhe[]; produtos: { descricao: string }[] } | null>(null);
+  const [carregandoEntradas, setCarregandoEntradas] = useState(false);
+  const [erroEntradas, setErroEntradas] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!currentStore) return;
+    let cancelado = false;
+    setCarregandoEntradas(true);
+    setErroEntradas(null);
+    fetch(`/api/financeiro/entradas?store=${encodeURIComponent(currentStore)}`)
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(res.status === 401 ? "Sessão do AppBarber não configurada" : "Falha ao buscar vendas");
+        }
+        return res.json();
+      })
+      .then((json) => {
+        if (cancelado) return;
+        setVendas({ comandas: json.comandas || [], produtos: json.produtos || [] });
+      })
+      .catch((e: Error) => {
+        if (!cancelado) {
+          setVendas(null);
+          setErroEntradas(e.message);
+        }
+      })
+      .finally(() => {
+        if (!cancelado) setCarregandoEntradas(false);
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [currentStore]);
+
+  const automaticas = useMemo(() => {
+    if (!vendas) return [];
+    return comandasParaEntradas(vendas.comandas, modoEntradas, catalogoProdutos(vendas.produtos));
+  }, [vendas, modoEntradas]);
 
   const dados = useMemo<DadosFinanceiros>(() => {
     let meus: Lancamento[] = [];
@@ -105,8 +171,12 @@ export function FinanceiroProvider({ children }: { children: ReactNode }) {
     try {
       minhasContas = rawContas ? (JSON.parse(rawContas) as ContaPrevista[]) : [];
     } catch {}
-    return { contasBancarias: [], lancamentos: meus, contasPrevistas: minhasContas };
-  }, [rawMeus, rawContas]);
+    return {
+      contasBancarias: [],
+      lancamentos: [...meus, ...automaticas],
+      contasPrevistas: minhasContas,
+    };
+  }, [rawMeus, rawContas, automaticas]);
 
   const adicionar = useCallback((l: Lancamento) => gravar(chaveLoja, [l, ...lerLancamentos(chaveLoja)]), [chaveLoja]);
   const remover = useCallback(
@@ -126,6 +196,7 @@ export function FinanceiroProvider({ children }: { children: ReactNode }) {
     [chaveContas]
   );
   const setModoBarbeiro = useCallback((v: boolean) => gravar(CHAVE_MODO, v), []);
+  const setModoEntradas = useCallback((m: ModoEntradas) => gravar(CHAVE_MODO_ENTRADAS, m), []);
   const setOcultarValores = useCallback((v: boolean) => setOcultar(v), []);
 
   const cifra = useCallback((n: number) => (ocultarValores ? `R$ ${MASCARA}` : brl(n)), [ocultarValores]);
@@ -135,7 +206,7 @@ export function FinanceiroProvider({ children }: { children: ReactNode }) {
 
   return (
     <FinanceiroContext.Provider
-      value={{ pronto: !lojaCarregando, hoje, dados, adicionar, remover, adicionarConta, removerConta, marcarPago, modoBarbeiro, setModoBarbeiro, ocultarValores, setOcultarValores, cifra, cifraNum, t, op }}
+      value={{ pronto: !lojaCarregando, hoje, dados, adicionar, remover, adicionarConta, removerConta, marcarPago, modoBarbeiro, setModoBarbeiro, ocultarValores, setOcultarValores, cifra, cifraNum, t, op, modoEntradas, setModoEntradas, carregandoEntradas, erroEntradas }}
     >
       {children}
     </FinanceiroContext.Provider>
