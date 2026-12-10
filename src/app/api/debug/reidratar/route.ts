@@ -49,9 +49,9 @@ async function probar(phpSessionId: string, appblzId?: string, tag = "sem-appblz
       httpStatus: res.status,
       temRow: !!row,
       temDados: !!temDados,
-      primeiroTotais: row
-        ? Object.fromEntries(Object.entries(row).filter(([k]) => k.startsWith("Total")).slice(0, 5))
-        : null,
+      rowCompleta: row ?? null,
+      qtdChaves: row ? Object.keys(row).length : 0,
+      amostraTexto: !row ? text.slice(0, 500) : null,
     };
   } catch (err) {
     return { tag, erro: err instanceof Error ? err.message : String(err) };
