@@ -29,13 +29,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Token inválido" }, { status: 401 });
   }
 
-  let body: { storeId?: string; phpSessionId?: string; source?: string };
+  let body: { storeId?: string; phpSessionId?: string; appblzId?: string; source?: string };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "JSON inválido" }, { status: 400 });
   }
-  const { storeId, phpSessionId } = body;
+  const { storeId, phpSessionId, appblzId } = body;
   if (!storeId || !phpSessionId) {
     return NextResponse.json(
       { error: "storeId e phpSessionId são obrigatórios" },
@@ -56,8 +56,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Se o cookie já é o mesmo que está no KV, não gasta probe nem grava.
-  if (alvo.phpSessionId === phpSessionId) {
+  // Se o cookie já é o mesmo que está no KV (incluindo APPBLZ_ID), não gasta probe nem grava.
+  if (alvo.phpSessionId === phpSessionId && (appblzId ?? "") === (alvo.appblzId ?? "")) {
     return NextResponse.json({
       ok: true,
       storeId,
@@ -67,7 +67,7 @@ export async function POST(request: NextRequest) {
   }
 
   // Valida o cookie novo antes de gravar — evita trocar um cookie bom por lixo.
-  const probe = await probeSession(phpSessionId);
+  const probe = await probeSession(phpSessionId, appblzId);
   if (probe.status === "dead") {
     return NextResponse.json(
       { error: `Cookie rejeitado pelo AppBarber: ${probe.reason || "sem detalhe"}` },
@@ -79,6 +79,7 @@ export async function POST(request: NextRequest) {
   const atualizado: StoreSessions = {
     ...alvo,
     phpSessionId,
+    appblzId: appblzId ?? alvo.appblzId ?? "",
     lastVerified: now,
     lastStatus: probe.status,
     statusSince: alvo.lastStatus === probe.status ? alvo.statusSince || now : now,

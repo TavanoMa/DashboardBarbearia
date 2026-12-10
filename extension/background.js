@@ -9,6 +9,7 @@
 
 const APPBARBER_HOST = "sistema.appbarber.com.br";
 const COOKIE_NAME = "PHPSESSID";
+const APPBLZ_COOKIE = "APPBLZ_ID"; // identifica a loja; sem ele o AppBarber responde "Informe o ID"
 const DEBOUNCE_MS = 3000;
 let debounceHandle = null;
 
@@ -59,6 +60,14 @@ async function readPhpSessionCookie() {
   return cookie ? cookie.value : null;
 }
 
+async function readAppblzCookie() {
+  const cookie = await chrome.cookies.get({
+    url: `https://${APPBARBER_HOST}/`,
+    name: APPBLZ_COOKIE,
+  });
+  return cookie ? cookie.value : null;
+}
+
 async function syncNow(trigger) {
   const { dashboardUrl, syncToken, storeId, autoSync } = await getConfig();
   if (autoSync === false && trigger !== "manual") {
@@ -85,6 +94,15 @@ async function syncNow(trigger) {
     return { ok: false, reason: "noCookie" };
   }
 
+  const appblzId = await readAppblzCookie();
+  if (!appblzId) {
+    await setStatus({
+      type: "warn",
+      message: "Falta o cookie APPBLZ_ID. Entre na loja no sistema.appbarber.com.br e sincronize de novo.",
+    });
+    return { ok: false, reason: "noAppblz" };
+  }
+
   try {
     const res = await fetch(`${dashboardUrl.replace(/\/$/, "")}/api/auth/sync-cookie`, {
       method: "POST",
@@ -92,7 +110,7 @@ async function syncNow(trigger) {
         "content-type": "application/json",
         "x-sync-token": syncToken,
       },
-      body: JSON.stringify({ storeId, phpSessionId, source: trigger || "auto" }),
+      body: JSON.stringify({ storeId, phpSessionId, appblzId, source: trigger || "auto" }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -134,10 +152,10 @@ function scheduleSync(trigger) {
 // --- Eventos ----------------------------------------------------------------
 
 chrome.cookies.onChanged.addListener((info) => {
-  if (info.cookie.domain.endsWith(APPBARBER_HOST) && info.cookie.name === COOKIE_NAME) {
-    if (info.removed) return; // cookie deletado → ignora
-    scheduleSync("cookieChange");
-  }
+  if (!info.cookie.domain.endsWith(APPBARBER_HOST)) return;
+  if (info.cookie.name !== COOKIE_NAME && info.cookie.name !== APPBLZ_COOKIE) return;
+  if (info.removed) return;
+  scheduleSync("cookieChange");
 });
 
 // Mensagens vindas do popup

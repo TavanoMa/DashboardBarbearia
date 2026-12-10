@@ -513,9 +513,12 @@ const DASHBOARD_FIELDS = [
  * mesmo resultado. Por isso ninguém pode trocar cookie com base nele.
  */
 export async function probeSession(
-  phpSessionId: string
+  phpSessionId: string,
+  appblzId?: string
 ): Promise<{ status: SessionStatus; reason?: string }> {
   let res: Response;
+  let cookie = `PHPSESSID=${phpSessionId}`;
+  if (appblzId) cookie += `; APPBLZ_ID=${appblzId}`;
   try {
     res = await fetch(`${BASE_URL}/pages/relatorios/buscaRelDashboard.php`, {
       method: "POST",
@@ -525,7 +528,7 @@ export async function probeSession(
         origin: BASE_URL,
         referer: `${BASE_URL}/index.php`,
         "x-requested-with": "XMLHttpRequest",
-        cookie: `PHPSESSID=${phpSessionId}`,
+        cookie,
       },
       body: "",
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
@@ -562,6 +565,12 @@ export async function probeSession(
   const row = json.data[0] as Record<string, unknown> | undefined;
   if (!row) return { status: "alive", reason: "sessão sem loja (lista vazia)" };
 
+  // AppBarber responde explicitamente quando o APPBLZ_ID está faltando/errado:
+  // {"erro":"1","resultado":"Falha ao gerar Relatório Administrador Dashboard: Informe o ID."}
+  if (row.erro === "1" && typeof row.resultado === "string" && row.resultado.includes("Informe o ID")) {
+    return { status: "alive", reason: "falta APPBLZ_ID (cookie da loja)" };
+  }
+
   const hasRealData = DASHBOARD_FIELDS.some((key) => {
     const val = row[key];
     return val !== undefined && val !== null && val !== "" && val !== "0" && val !== 0;
@@ -590,11 +599,11 @@ export async function isSessionAlive(phpSessionId: string): Promise<boolean> {
 }
 
 /** Repete o teste antes de concluir que a sessão não está boa (evita alarme falso). */
-async function probeSessionWithRetry(phpSessionId: string, attempts = 3) {
-  let last = await probeSession(phpSessionId);
+async function probeSessionWithRetry(phpSessionId: string, appblzId?: string, attempts = 3) {
+  let last = await probeSession(phpSessionId, appblzId);
   for (let i = 1; i < attempts && last.status !== "active"; i++) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    last = await probeSession(phpSessionId);
+    last = await probeSession(phpSessionId, appblzId);
   }
   return last;
 }
@@ -631,7 +640,7 @@ export async function keepAliveSessions(): Promise<KeepAliveResult[]> {
   const sessions = await loadSessionsFresh();
   if (sessions.length === 0) return [];
 
-  const probes = await Promise.all(sessions.map((s) => probeSessionWithRetry(s.phpSessionId)));
+  const probes = await Promise.all(sessions.map((s) => probeSessionWithRetry(s.phpSessionId, s.appblzId)));
   const now = Date.now();
 
   const results: KeepAliveResult[] = sessions.map((s, i) => {

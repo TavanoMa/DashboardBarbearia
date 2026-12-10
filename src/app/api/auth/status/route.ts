@@ -29,7 +29,7 @@ export async function GET() {
     // Test each session in parallel
     const storeStatuses = await Promise.all(
       sessions.map(async (store) => {
-        const { status, reason } = await probeSession(store.phpSessionId);
+        const { status, reason } = await probeSession(store.phpSessionId, store.appblzId);
         return {
           id: store.id,
           name: store.name,
