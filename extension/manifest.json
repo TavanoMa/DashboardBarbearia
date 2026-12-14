@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Dashboard Cacique's — Sync AppBarber",
   "description": "Mantém o dashboard financeiro conectado ao AppBarber sem precisar colar cookie.",
-  "version": "1.0.0",
-  "permissions": ["cookies", "storage", "alarms", "notifications"],
+  "version": "1.1.0",
+  "permissions": ["cookies", "storage", "alarms", "notifications", "tabs"],
   "host_permissions": [
     "https://sistema.appbarber.com.br/*",
     "https://dashboard-two-teal-35.vercel.app/*"

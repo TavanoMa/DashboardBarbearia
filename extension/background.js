@@ -173,6 +173,55 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 // Sanity check de hora em hora — se o cookie ainda estiver válido no browser,
 // manda pro dashboard de novo (segura contra "cookie novo que a gente perdeu").
 chrome.alarms.create("periodicSync", { periodInMinutes: 60 });
+// Auto-refresh a cada 45 min — abre uma aba invisível no AppBarber, deixa o
+// navegador renovar os cookies (que o servidor NÃO renova via API), captura
+// e sincroniza. Precisa do Chrome aberto + já logado no AppBarber nesse profile.
+chrome.alarms.create("autoRefresh", { periodInMinutes: 45 });
+
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === "periodicSync") syncNow("periodic");
+  if (a.name === "autoRefresh") autoRefresh();
 });
+
+const APPBARBER_URL = `https://${APPBARBER_HOST}/`;
+
+async function autoRefresh() {
+  const { autoSync } = await getConfig();
+  if (autoSync === false) return;
+
+  // Abre aba invisível no AppBarber. O Chrome vai mandar os cookies atuais;
+  // se estiverem válidos, o AppBarber renova tudo e devolve a home logada;
+  // se expiraram, cai no login (nesse caso só não consegue renovar — não quebra).
+  let tab;
+  try {
+    tab = await chrome.tabs.create({ url: APPBARBER_URL, active: false });
+  } catch (err) {
+    console.warn("[autoRefresh] falha ao abrir aba:", err);
+    return;
+  }
+
+  // Espera a página carregar (até 20s). Chrome emite onUpdated com status complete.
+  await new Promise((resolve) => {
+    const timeout = setTimeout(() => {
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      resolve();
+    }, 20000);
+    function onUpdated(tabId, info) {
+      if (tabId === tab.id && info.status === "complete") {
+        clearTimeout(timeout);
+        chrome.tabs.onUpdated.removeListener(onUpdated);
+        // Dá mais 3s pra qualquer set-cookie tardio.
+        setTimeout(resolve, 3000);
+      }
+    }
+    chrome.tabs.onUpdated.addListener(onUpdated);
+  });
+
+  // Força sincronização do cookie novo.
+  await syncNow("autoRefresh");
+
+  // Fecha a aba invisível.
+  try {
+    await chrome.tabs.remove(tab.id);
+  } catch {}
+}
