@@ -74,8 +74,10 @@ function readAccounts() {
  * Mesmo critério de src/lib/appbarber-auth.ts (probeSession): "active" só
  * quando a sessão está logada e ligada a uma loja.
  */
-async function probe(phpSessionId) {
+async function probe(phpSessionId, appblzId) {
   try {
+    let cookie = `PHPSESSID=${phpSessionId}`;
+    if (appblzId) cookie += `; APPBLZ_ID=${appblzId}`;
     const res = await fetch(`${BASE_URL}/pages/relatorios/buscaRelDashboard.php`, {
       method: "POST",
       headers: {
@@ -84,7 +86,7 @@ async function probe(phpSessionId) {
         origin: BASE_URL,
         referer: `${BASE_URL}/index.php`,
         "x-requested-with": "XMLHttpRequest",
-        cookie: `PHPSESSID=${phpSessionId}`,
+        cookie,
       },
       body: "",
       signal: AbortSignal.timeout(15000),
@@ -96,6 +98,10 @@ async function probe(phpSessionId) {
     if (!Array.isArray(json.data)) return "dead";
     const row = json.data[0];
     if (!row) return "alive";
+    // AppBarber grita explicitamente quando falta APPBLZ_ID.
+    if (row.erro === "1" && typeof row.resultado === "string" && row.resultado.includes("Informe o ID")) {
+      return "alive";
+    }
     const real = DASHBOARD_FIELDS.some((k) => {
       const v = row[k];
       return v !== undefined && v !== null && v !== "" && v !== "0" && v !== 0;
@@ -106,11 +112,11 @@ async function probe(phpSessionId) {
   }
 }
 
-async function probeWithRetry(phpSessionId) {
-  let status = await probe(phpSessionId);
+async function probeWithRetry(phpSessionId, appblzId) {
+  let status = await probe(phpSessionId, appblzId);
   for (let i = 0; i < 2 && status !== "active"; i++) {
     await new Promise((r) => setTimeout(r, 2000));
-    status = await probe(phpSessionId);
+    status = await probe(phpSessionId, appblzId);
   }
   return status;
 }
@@ -280,7 +286,9 @@ async function sessionCookie(context, establishmentCode) {
   const cookies = await context.cookies(BASE_URL);
   const php = cookies.find((c) => c.name === "PHPSESSID");
   if (!php?.value) throw new Error("login sem erro, mas sem cookie PHPSESSID");
-  return { phpSessionId: php.value, establishmentCode };
+  const appblz = cookies.find((c) => c.name === "APPBLZ_ID");
+  if (!appblz?.value) throw new Error("login sem erro, mas sem cookie APPBLZ_ID (sem ele o AppBarber devolve 'Informe o ID')");
+  return { phpSessionId: php.value, appblzId: appblz.value, establishmentCode };
 }
 
 // ---------------------------------------------------------------------------
@@ -304,7 +312,7 @@ async function main() {
   for (const account of accounts) {
     for (const store of account.stores) {
       const current = existing.find((s) => s.id === store.id);
-      const status = current?.phpSessionId ? await probeWithRetry(current.phpSessionId) : "dead";
+      const status = current?.phpSessionId ? await probeWithRetry(current.phpSessionId, current.appblzId) : "dead";
       log(`${store.id}: ${status}${status === "active" && force ? " (forçando novo login)" : ""}`);
       if (status !== "active" || force) jobs.push({ account, store });
     }
@@ -347,7 +355,7 @@ async function main() {
     for (const { account, store } of jobs) {
       try {
         const session = await loginStore(browser, account, store);
-        const status = await probeWithRetry(session.phpSessionId);
+        const status = await probeWithRetry(session.phpSessionId, session.appblzId);
         if (status !== "active") {
           throw new Error(`o login passou, mas a sessão nova não traz dados (${status})`);
         }
@@ -372,7 +380,7 @@ async function main() {
         id: store.id,
         name: store.name,
         phpSessionId: session.phpSessionId,
-        appblzId: "",
+        appblzId: session.appblzId,
         ...(session.establishmentCode ? { establishmentCode: session.establishmentCode } : {}),
         lastVerified: now,
         lastStatus: "active",
