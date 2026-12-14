@@ -6,59 +6,56 @@ export const runtime = "nodejs";
 
 const BASE_URL = "https://sistema.appbarber.com.br";
 
+// Tenta um monte de URLs a ver se alguma devolve set-cookie com APPBLZ_ID novo.
+// Se achar, usa essa URL no keepalive pra renovar o cookie sem precisar da extensão.
+const ALVOS = [
+  { url: "/index.php", method: "GET" },
+  { url: "/login.php", method: "GET" },
+  { url: "/sistema/", method: "GET" },
+  { url: "/pages/cadastros/buscaProdutos.php", method: "GET" },
+  { url: "/pages/relatorios/buscaRelGerencialFluxoCaixa.php", method: "POST", body: "dataIni=01/12/2026&dataFim=14/12/2026&tipoBusca=1&tipo=4" },
+  { url: "/pages/relatorios/buscarelGerencialFinanceirov2.php", method: "POST", body: "dataIni=01/12/2026&dataFim=14/12/2026" },
+  { url: "/menu.php", method: "GET" },
+  { url: "/pages/home/home.php", method: "GET" },
+];
+
 export async function GET() {
   const sessions = await loadSessionsFresh();
   const resultado = [];
   for (const s of sessions) {
     let cookie = `PHPSESSID=${s.phpSessionId}`;
     if (s.appblzId) cookie += `; APPBLZ_ID=${s.appblzId}`;
-    const res = await fetch(`${BASE_URL}/pages/relatorios/buscaRelDashboard.php`, {
-      method: "POST",
-      headers: {
-        accept: "application/json, */*",
-        "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
-        origin: BASE_URL,
-        referer: `${BASE_URL}/index.php`,
-        "x-requested-with": "XMLHttpRequest",
-        cookie,
-      },
-      body: "",
-      signal: AbortSignal.timeout(10000),
-    });
-    const setCookieHeader = res.headers.get("set-cookie");
-    const allHeaders: Record<string, string> = {};
-    res.headers.forEach((v, k) => (allHeaders[k] = v));
-    const body = await res.text();
-    resultado.push({
-      storeId: s.id,
-      cookieEnviadoAppblz: s.appblzId ? `${s.appblzId.slice(0, 8)}...` : null,
-      status: res.status,
-      setCookieHeader,
-      allHeaders,
-      bodyInicio: body.slice(0, 600),
-      bodyTamanho: body.length,
-    });
-
-    // Segundo teste: GET na home com os mesmos cookies, pra ver se a navegação
-    // devolve algum APPBLZ_ID novo (teoria: a home rotaciona, o AJAX não).
-    const homeRes = await fetch(`${BASE_URL}/pages/dashboard/dashboard.php`, {
-      method: "GET",
-      headers: {
-        accept: "text/html",
-        cookie,
-      },
-      redirect: "manual",
-      signal: AbortSignal.timeout(10000),
-    });
-    const homeHeaders: Record<string, string> = {};
-    homeRes.headers.forEach((v, k) => (homeHeaders[k] = v));
-    resultado.push({
-      storeId: s.id + " (home)",
-      status: homeRes.status,
-      location: homeRes.headers.get("location"),
-      setCookieHeader: homeRes.headers.get("set-cookie"),
-      allHeaders: homeHeaders,
-    });
+    const porLoja = [];
+    for (const alvo of ALVOS) {
+      try {
+        const res = await fetch(`${BASE_URL}${alvo.url}`, {
+          method: alvo.method,
+          headers: {
+            accept: alvo.method === "GET" ? "text/html,*/*" : "application/json, */*",
+            ...(alvo.body ? { "content-type": "application/x-www-form-urlencoded" } : {}),
+            origin: BASE_URL,
+            referer: `${BASE_URL}/index.php`,
+            cookie,
+          },
+          ...(alvo.body ? { body: alvo.body } : {}),
+          redirect: "manual",
+          signal: AbortSignal.timeout(10000),
+        });
+        // @ts-ignore - raw set-cookie em arrays
+        const rawSetCookies = (res.headers as unknown as { raw?: () => Record<string, string[]> }).raw?.()["set-cookie"] ?? null;
+        porLoja.push({
+          url: `${alvo.method} ${alvo.url}`,
+          status: res.status,
+          location: res.headers.get("location"),
+          setCookie: res.headers.get("set-cookie"),
+          rawSetCookies,
+          contentLength: res.headers.get("content-length"),
+        });
+      } catch (err) {
+        porLoja.push({ url: `${alvo.method} ${alvo.url}`, erro: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    resultado.push({ storeId: s.id, appblzId: s.appblzId ? `${s.appblzId.slice(0, 8)}...` : null, tentativas: porLoja });
   }
   return NextResponse.json({ resultado });
 }
