@@ -25,15 +25,39 @@ export async function GET() {
       body: "",
       signal: AbortSignal.timeout(10000),
     });
-    // Node fetch junta set-cookie em uma string separada por vírgula OU em várias entradas via raw().
     const setCookieHeader = res.headers.get("set-cookie");
     const allHeaders: Record<string, string> = {};
     res.headers.forEach((v, k) => (allHeaders[k] = v));
+    const body = await res.text();
     resultado.push({
       storeId: s.id,
       cookieEnviadoAppblz: s.appblzId ? `${s.appblzId.slice(0, 8)}...` : null,
+      status: res.status,
       setCookieHeader,
       allHeaders,
+      bodyInicio: body.slice(0, 600),
+      bodyTamanho: body.length,
+    });
+
+    // Segundo teste: GET na home com os mesmos cookies, pra ver se a navegação
+    // devolve algum APPBLZ_ID novo (teoria: a home rotaciona, o AJAX não).
+    const homeRes = await fetch(`${BASE_URL}/pages/dashboard/dashboard.php`, {
+      method: "GET",
+      headers: {
+        accept: "text/html",
+        cookie,
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000),
+    });
+    const homeHeaders: Record<string, string> = {};
+    homeRes.headers.forEach((v, k) => (homeHeaders[k] = v));
+    resultado.push({
+      storeId: s.id + " (home)",
+      status: homeRes.status,
+      location: homeRes.headers.get("location"),
+      setCookieHeader: homeRes.headers.get("set-cookie"),
+      allHeaders: homeHeaders,
     });
   }
   return NextResponse.json({ resultado });
