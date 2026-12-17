@@ -74,12 +74,19 @@ async function getCookies(storeId?: string): Promise<string> {
 // HTTP helpers
 // ---------------------------------------------------------------------------
 
+// User-Agent do Chrome recente no Windows. O padrão do fetch (`node`, `undici`)
+// é bandeira óbvia de robô — colocar um UA de navegador real deixa as
+// requisições indistinguíveis de um usuário abrindo o AppBarber.
+const USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
 const defaultHeaders: Record<string, string> = {
   accept: "application/json, text/javascript, */*; q=0.01",
   "accept-language": "pt-BR,pt;q=0.9",
   "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
   origin: BASE_URL,
   referer: `${BASE_URL}/index.php`,
+  "user-agent": USER_AGENT,
   "x-requested-with": "XMLHttpRequest",
 };
 
