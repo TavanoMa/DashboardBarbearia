@@ -7,6 +7,7 @@ import ModoBarbeiroToggle from "@/components/ModoBarbeiroToggle";
 import MesSelect from "@/components/financeiro/MesSelect";
 import ModoEntradasSelect from "@/components/financeiro/ModoEntradasSelect";
 import { ehAutomatica } from "@/lib/entradas-appbarber";
+import { ehSaidaAutomatica } from "@/lib/saidas-appbarber";
 import { useFinanceiroLocal } from "@/hooks/useFinanceiroLocal";
 import {
   CANAIS,
@@ -440,7 +441,7 @@ export default function LancamentosPage() {
                         <td className={`${tdCls} text-muted`}>{l.forma}</td>
                         <td className={`${tdCls} text-muted`}>{op(l.responsavel)}</td>
                         <td className={`${tdCls} text-muted`}>{op(l.impacto)}</td>
-                        <td className="px-2 py-2.5 text-right"><BotaoRemover visivel={!ehAutomatica(l.id)} onClick={() => remover(l.id)} label={t("remover")} /></td>
+                        <td className="px-2 py-2.5 text-right"><BotaoRemover visivel={!ehSaidaAutomatica(l.id)} onClick={() => remover(l.id)} label={t("remover")} /></td>
                       </tr>
                     ))}
                   </tbody>

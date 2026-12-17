@@ -10,7 +10,8 @@ import {
   MODOS,
   type ModoEntradas,
 } from "@/lib/entradas-appbarber";
-import type { ComandaDetalhe } from "@/lib/types";
+import { comissoesParaSaidas } from "@/lib/saidas-appbarber";
+import type { ComandaDetalhe, ComissaoDetalhe } from "@/lib/types";
 import { OPCOES_BARBEIRO, TEXTOS, type ChaveTexto } from "@/lib/linguagem";
 import { MASCARA, setOcultar, useOcultarValores } from "@/lib/ocultar";
 
@@ -122,8 +123,12 @@ export function FinanceiroProvider({ children }: { children: ReactNode }) {
     }
   }, [rawModoEntradas]);
 
-  // Vendas do AppBarber (cortes e produtos) — viram entradas automáticas.
-  const [vendas, setVendas] = useState<{ comandas: ComandaDetalhe[]; produtos: { descricao: string }[] } | null>(null);
+  // Vendas + comissões do AppBarber — viram lançamentos automáticos.
+  const [vendas, setVendas] = useState<{
+    comandas: ComandaDetalhe[];
+    produtos: { descricao: string }[];
+    comissoes: ComissaoDetalhe[];
+  } | null>(null);
   const [carregandoEntradas, setCarregandoEntradas] = useState(false);
   const [erroEntradas, setErroEntradas] = useState<string | null>(null);
 
@@ -141,7 +146,11 @@ export function FinanceiroProvider({ children }: { children: ReactNode }) {
       })
       .then((json) => {
         if (cancelado) return;
-        setVendas({ comandas: json.comandas || [], produtos: json.produtos || [] });
+        setVendas({
+          comandas: json.comandas || [],
+          produtos: json.produtos || [],
+          comissoes: json.comissoes || [],
+        });
       })
       .catch((e: Error) => {
         if (!cancelado) {
@@ -159,7 +168,9 @@ export function FinanceiroProvider({ children }: { children: ReactNode }) {
 
   const automaticas = useMemo(() => {
     if (!vendas) return [];
-    return comandasParaEntradas(vendas.comandas, modoEntradas, catalogoProdutos(vendas.produtos));
+    const entradas = comandasParaEntradas(vendas.comandas, modoEntradas, catalogoProdutos(vendas.produtos));
+    const saidas = comissoesParaSaidas(vendas.comissoes);
+    return [...entradas, ...saidas];
   }, [vendas, modoEntradas]);
 
   const dados = useMemo<DadosFinanceiros>(() => {

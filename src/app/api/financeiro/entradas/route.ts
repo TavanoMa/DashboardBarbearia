@@ -1,16 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { buscarFluxoCaixa, buscarProdutos, isSessionConfigured } from "@/lib/appbarber";
-import { parseComandas } from "@/lib/parser";
+import { buscarComissoes, buscarFluxoCaixa, buscarProdutos, isSessionConfigured } from "@/lib/appbarber";
+import { parseComandas, parseComissoes } from "@/lib/parser";
 
 /**
  * GET /api/financeiro/entradas?store=&meses=
  *
- * Devolve as comandas de um período longo (padrão: 12 meses atrás até hoje) e
- * o catálogo de produtos. O Fluxo de Caixa e o DRE navegam meses para trás,
- * então não dá para buscar só o mês corrente.
+ * Devolve as comandas de um período longo (padrão: 12 meses atrás até hoje),
+ * o catálogo de produtos e as comissões dos barbeiros no mesmo período. O
+ * Fluxo de Caixa e o DRE navegam meses para trás, então não dá para buscar
+ * só o mês corrente.
  *
- * A conversão em lançamentos fica no cliente (lib/entradas-appbarber), assim
- * trocar o modo de exibição não dispara outra requisição.
+ * A conversão em lançamentos fica no cliente (lib/entradas-appbarber,
+ * lib/saidas-appbarber), assim trocar o modo de exibição não dispara outra
+ * requisição.
  */
 export async function GET(request: NextRequest) {
   const store = request.nextUrl.searchParams.get("store") || undefined;
@@ -27,14 +29,16 @@ export async function GET(request: NextRequest) {
   const inicio = new Date(hoje.getFullYear(), hoje.getMonth() - meses + 1, 1);
 
   try {
-    const [comandasRaw, produtosRaw] = await Promise.all([
+    const [comandasRaw, produtosRaw, comissoesRaw] = await Promise.all([
       buscarFluxoCaixa(inicio, hoje, 4, store),
       buscarProdutos(store).catch(() => []),
+      buscarComissoes(inicio, hoje, undefined, store).catch(() => []),
     ]);
 
     return NextResponse.json({
       comandas: parseComandas(comandasRaw),
       produtos: (produtosRaw || []).map((p) => ({ descricao: p.Descricao || "" })),
+      comissoes: parseComissoes(comissoesRaw),
       periodo: { inicio: iso(inicio), fim: iso(hoje) },
     });
   } catch {
