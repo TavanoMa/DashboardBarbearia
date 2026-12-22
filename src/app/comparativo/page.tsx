@@ -10,7 +10,6 @@ import {
   MapPin,
   BarChart3,
   CreditCard,
-  Package,
 } from "lucide-react";
 import {
   BarChart,
@@ -37,7 +36,22 @@ import {
 import { useOcultarValores } from "@/lib/ocultar";
 import { useStore } from "@/hooks/useStore";
 import { useDateRange } from "@/hooks/useDateRange";
-import type { Agendamento } from "@/lib/types";
+import type { Agendamento, ComandaDetalhe, FormaPagamentoResumo } from "@/lib/types";
+import {
+  clientesUnicos as contarClientesUnicos,
+  contarAusentes,
+  contarCancelados,
+  faturamentoComandas,
+  formasDasComandas,
+  qtdComandas,
+  ticketMedioComandas,
+} from "@/lib/formato";
+import { paraIso } from "@/lib/entradas-appbarber";
+
+interface FinLoja {
+  comandas: ComandaDetalhe[];
+  formasPagamento: FormaPagamentoResumo[];
+}
 
 // Store-specific colors
 const STORE_COLORS = [CATEGORICAL[0], CATEGORICAL[2]]; // blue, green-ish
@@ -46,6 +60,9 @@ interface StoreMetrics {
   storeId: string;
   storeName: string;
   agendamentos: Agendamento[];
+  comandas: ComandaDetalhe[];
+  nComandas: number;
+  servicosAgenda: number;
   totalAgendamentos: number;
   realizados: number;
   cancelados: number;
@@ -61,10 +78,12 @@ interface StoreMetrics {
 function buildMetrics(
   storeId: string,
   storeName: string,
-  agendamentos: Agendamento[]
+  agendamentos: Agendamento[],
+  fin: FinLoja | null
 ): StoreMetrics {
+  // Regra única (src/lib/formato.ts): faturamento, ticket e formas de pagamento
+  // vêm das comandas; profissionais e serviços vêm da agenda.
   const realizados = agendamentos.filter((a) => a.status === "Realizado");
-  const faturamento = realizados.reduce((s, a) => s + a.valor, 0);
 
   // Profissionais
   const profMap = new Map<string, { faturamento: number; atendimentos: number }>();
@@ -90,36 +109,22 @@ function buildMetrics(
     .map(([servico, data]) => ({ servico, ...data }))
     .sort((a, b) => b.qty - a.qty);
 
-  // Formas pgto
-  const pgtoMap = new Map<string, { total: number; qty: number }>();
-  for (const a of realizados.filter((a) => a.formaPgto)) {
-    const entry = pgtoMap.get(a.formaPgto) || { total: 0, qty: 0 };
-    entry.total += a.valor;
-    entry.qty++;
-    pgtoMap.set(a.formaPgto, entry);
-  }
-  const formasPgto = Array.from(pgtoMap.entries())
-    .map(([forma, data]) => ({ forma, ...data }))
-    .sort((a, b) => b.total - a.total);
-
-  // Clientes unicos
-  const clientesUnicos = new Set(
-    agendamentos
-      .filter((a) => a.cliente !== "Sem Cadastro" && a.codCliente)
-      .map((a) => a.codCliente)
-  ).size;
+  const formasPgto = formasDasComandas(fin);
 
   return {
     storeId,
     storeName,
     agendamentos,
+    comandas: fin?.comandas ?? [],
+    nComandas: qtdComandas(fin?.comandas),
+    servicosAgenda: realizados.reduce((s, a) => s + a.valor, 0),
     totalAgendamentos: agendamentos.length,
     realizados: realizados.length,
-    cancelados: agendamentos.filter((a) => a.status === "Cancelado").length,
-    ausentes: agendamentos.filter((a) => a.status === "Ausente").length,
-    faturamento,
-    ticketMedio: realizados.length > 0 ? faturamento / realizados.length : 0,
-    clientesUnicos,
+    cancelados: contarCancelados(agendamentos),
+    ausentes: contarAusentes(agendamentos),
+    faturamento: faturamentoComandas(fin),
+    ticketMedio: ticketMedioComandas(fin),
+    clientesUnicos: contarClientesUnicos(agendamentos),
     profissionais,
     servicos,
     formasPgto,
@@ -140,17 +145,18 @@ export default function ComparativoPage() {
     try {
       const results = await Promise.all(
         stores.map(async (s) => {
-          const res = await fetch(
-            `/api/agendamentos?dataIni=${dataIni}&dataFim=${dataFim}&store=${s.id}`
-          );
-          if (!res.ok) return { store: s, data: [] as Agendamento[] };
-          const data: Agendamento[] = await res.json();
-          return { store: s, data: data.filter((a) => a.servico !== "Bloqueado") };
+          const [rAg, rFin] = await Promise.all([
+            fetch(`/api/agendamentos?dataIni=${dataIni}&dataFim=${dataFim}&store=${s.id}`),
+            fetch(`/api/financeiro?dataIni=${dataIni}&dataFim=${dataFim}&store=${s.id}`),
+          ]);
+          const data: Agendamento[] = rAg.ok ? await rAg.json() : [];
+          const fin: FinLoja | null = rFin.ok ? await rFin.json() : null;
+          return { store: s, data: data.filter((a) => a.servico !== "Bloqueado"), fin };
         })
       );
 
       setStoreData(
-        results.map((r) => buildMetrics(r.store.id, r.store.name, r.data))
+        results.map((r) => buildMetrics(r.store.id, r.store.name, r.data, r.fin))
       );
     } catch {
       // ignore
@@ -160,8 +166,10 @@ export default function ComparativoPage() {
   }, [stores, dataIni, dataFim]);
 
   useEffect(() => {
+    // Busca dados do AppBarber (sistema externo) quando período/loja mudam.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchAll();
-  }, [stores, dataIni, dataFim]);
+  }, [fetchAll]);
 
   // --- Chart data ---
   const kpiComparison = useMemo(() => {
@@ -263,18 +271,18 @@ export default function ComparativoPage() {
     if (storeData.length < 2) return [];
     const dayMap = new Map<string, { loja1: number; loja2: number }>();
 
-    for (const a of storeData[0].agendamentos.filter((a) => a.status === "Realizado")) {
-      const dia = a.dataIni.split(" ")[0] || "";
-      const entry = dayMap.get(dia) || { loja1: 0, loja2: 0 };
-      entry.loja1 += a.valor;
-      dayMap.set(dia, entry);
-    }
-    for (const a of storeData[1].agendamentos.filter((a) => a.status === "Realizado")) {
-      const dia = a.dataIni.split(" ")[0] || "";
-      const entry = dayMap.get(dia) || { loja1: 0, loja2: 0 };
-      entry.loja2 += a.valor;
-      dayMap.set(dia, entry);
-    }
+    // Por dia, somando as comandas (mesma base do faturamento).
+    storeData.slice(0, 2).forEach((loja, idx) => {
+      for (const c of loja.comandas) {
+        const iso = paraIso(c.dataCadastro);
+        if (!iso) continue;
+        const dia = `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+        const entry = dayMap.get(dia) || { loja1: 0, loja2: 0 };
+        if (idx === 0) entry.loja1 += c.valorBruto;
+        else entry.loja2 += c.valorBruto;
+        dayMap.set(dia, entry);
+      }
+    });
 
     const DIAS_SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
     return Array.from(dayMap.entries())
@@ -311,8 +319,6 @@ export default function ComparativoPage() {
     );
   }
 
-  const s1 = storeData[0];
-  const s2 = storeData[1];
   const storeNames = storeData.map((s) => s.storeName);
 
   return (
@@ -347,15 +353,18 @@ export default function ComparativoPage() {
                     <MapPin size={16} style={{ color: STORE_COLORS[i] }} />
                     <span className="text-sm font-medium text-muted">{s.storeName}</span>
                   </div>
+                  <p className="text-xs text-muted">Faturamento (comandas)</p>
                   <p className="text-4xl font-bold text-success">{formatBRL(s.faturamento)}</p>
                   <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
                     <div>
                       <p className="text-muted text-xs">Realizados</p>
                       <p className="font-semibold">{s.realizados}</p>
+                      <p className="text-muted text-xs">{formatBRL(s.servicosAgenda)} em serviços (agenda)</p>
                     </div>
                     <div>
                       <p className="text-muted text-xs">Ticket Médio</p>
                       <p className="font-semibold">{formatBRL(s.ticketMedio)}</p>
+                      <p className="text-muted text-xs">{s.nComandas} comandas</p>
                     </div>
                     <div>
                       <p className="text-muted text-xs">Clientes Únicos</p>
@@ -398,7 +407,7 @@ export default function ComparativoPage() {
               <div className="bg-card-bg border border-card-border rounded-xl p-5">
                 <h3 className="font-semibold mb-4 flex items-center gap-2">
                   <DollarSign size={18} className="text-success" />
-                  Faturamento Diário
+                  Faturamento Diário (comandas)
                 </h3>
                 <ResponsiveContainer key={ocultarKey} width="100%" height={320}>
                   <BarChart data={dailyComparison} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
@@ -425,7 +434,7 @@ export default function ComparativoPage() {
               <div className="bg-card-bg border border-card-border rounded-xl p-5">
                 <h3 className="font-semibold mb-4 flex items-center gap-2">
                   <Scissors size={18} className="text-accent" />
-                  Profissionais por Faturamento
+                  Profissionais — serviços realizados (agenda)
                 </h3>
                 {profComparison.length > 0 ? (
                   <ResponsiveContainer key={ocultarKey} width="100%" height={profComparison.length * 48 + 30}>
@@ -483,7 +492,7 @@ export default function ComparativoPage() {
                 <div key={s.storeId} className="bg-card-bg border border-card-border rounded-xl p-5">
                   <h3 className="font-semibold mb-4 flex items-center gap-2">
                     <CreditCard size={18} style={{ color: STORE_COLORS[i] }} />
-                    Pagamentos - {s.storeName}
+                    Pagamentos (comandas) - {s.storeName}
                   </h3>
                   {s.formasPgto.length > 0 ? (
                     <div className="flex flex-col items-center">
@@ -558,8 +567,8 @@ export default function ComparativoPage() {
                         <tr className="border-b border-card-border text-muted">
                           <th className="text-left px-4 py-2 font-medium">Profissional</th>
                           <th className="text-center px-4 py-2 font-medium">Atend.</th>
-                          <th className="text-right px-4 py-2 font-medium">Faturamento</th>
-                          <th className="text-right px-4 py-2 font-medium">Ticket</th>
+                          <th className="text-right px-4 py-2 font-medium">Serviços (agenda)</th>
+                          <th className="text-right px-4 py-2 font-medium">Média/atend.</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -599,7 +608,7 @@ export default function ComparativoPage() {
               </h3>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="bg-background rounded-lg p-4 text-center">
-                  <p className="text-xs text-muted mb-1">Faturamento Total</p>
+                  <p className="text-xs text-muted mb-1">Faturamento Total (comandas)</p>
                   <p className="text-2xl font-bold text-success">
                     {formatBRL(storeData.reduce((s, d) => s + d.faturamento, 0))}
                   </p>
@@ -622,8 +631,8 @@ export default function ComparativoPage() {
                     {formatBRL(
                       (() => {
                         const totalFat = storeData.reduce((s, d) => s + d.faturamento, 0);
-                        const totalReal = storeData.reduce((s, d) => s + d.realizados, 0);
-                        return totalReal > 0 ? totalFat / totalReal : 0;
+                        const totalCmd = storeData.reduce((s, d) => s + d.nComandas, 0);
+                        return totalCmd > 0 ? totalFat / totalCmd : 0;
                       })()
                     )}
                   </p>

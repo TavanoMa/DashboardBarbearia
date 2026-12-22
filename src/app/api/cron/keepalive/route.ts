@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { keepAliveSessions } from "@/lib/appbarber-auth";
+import { verificarToken, GATE_COOKIE } from "@/lib/gate";
 
 // Cada loja pode levar até 3 tentativas de 8s (em paralelo entre as lojas).
 export const maxDuration = 60;
@@ -18,13 +19,17 @@ const ALERT_WINDOW_MS = 30 * 60 * 1000;
 /**
  * GET /api/cron/keepalive
  *
- * Chamado pelo cron externo a cada 5 min. Faz uma requisição com o cookie de
+ * Chamado pelo cron externo a cada 5 min (e pelas abas abertas do dashboard).
+ *
+ * A rota é pública no proxy; quem autoriza é ela:
+ *   - cron externo: header `Authorization: Bearer <CRON_SECRET>` ou `?key=<CRON_SECRET>`;
+ *   - navegador logado no dashboard: cookie do portão.
+ * Sem CRON_SECRET configurado a rota fica aberta (só testa as sessões).
+ * Faz uma requisição com o cookie de
  * cada loja — é isso que impede o AppBarber de expirar a sessão por inatividade.
  */
 export async function GET(request: NextRequest) {
-  const authHeader = request.headers.get("authorization");
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+  if (!(await autorizado(request))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -70,4 +75,12 @@ export async function GET(request: NextRequest) {
       { status: 500 }
     );
   }
+}
+
+async function autorizado(request: NextRequest): Promise<boolean> {
+  const cronSecret = process.env.CRON_SECRET;
+  if (!cronSecret) return true;
+  if (request.headers.get("authorization") === `Bearer ${cronSecret}`) return true;
+  if (request.nextUrl.searchParams.get("key") === cronSecret) return true;
+  return verificarToken(request.cookies.get(GATE_COOKIE)?.value);
 }

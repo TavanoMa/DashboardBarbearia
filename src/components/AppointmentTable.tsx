@@ -1,6 +1,7 @@
 "use client";
 
 import type { Agendamento, StatusAgendamento } from "@/lib/types";
+import { formatBRL } from "@/components/charts/ChartColors";
 
 interface AppointmentTableProps {
   agendamentos: Agendamento[];
@@ -75,7 +76,7 @@ export default function AppointmentTable({
                   <td className="px-5 py-3">{ag.servico}</td>
                   <td className="px-5 py-3 whitespace-nowrap">
                     {ag.valor > 0
-                      ? `R$ ${ag.valor.toFixed(2).replace(".", ",")}`
+                      ? formatBRL(ag.valor)
                       : "-"}
                   </td>
                   <td className="px-5 py-3 whitespace-nowrap">

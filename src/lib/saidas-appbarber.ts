@@ -1,52 +1,74 @@
-// Converte as comissões dos barbeiros (buscadas no AppBarber) em Saídas
-// automáticas, pra que DRE e Fluxo de Caixa contabilizem comissão sem o
-// dono precisar digitar nada.
+// Comissão dos barbeiros como Saída automática, para DRE e Fluxo de Caixa
+// contarem essa despesa sem o dono digitar nada.
 //
-// Regra de competência: a comissão "pesa" no dia da venda (dataAgendamento),
-// não no dia em que a barbearia paga o barbeiro. Isso deixa o DRE mensal
-// batendo com a receita. Se o cliente paga comissão em bloco (quinzenal/
-// mensal), ele ainda pode cadastrar o "pagamento real" como saída manual
-// nessa data — o DRE já tem a competência, basta não contabilizar duas vezes.
-import type { ComissaoDetalhe } from "./types";
-import type { Saida } from "./financeiro";
-import { paraIso } from "./entradas-appbarber";
+// As lojas não usam o módulo de comissões do AppBarber (o relatório volta
+// vazio em qualquer período), então a comissão é calculada aqui: valor de cada
+// atendimento realizado × % do profissional (configurável em Comissões).
+//
+// Competência: a comissão pesa no dia do atendimento, não no dia em que o
+// barbeiro recebe — assim o DRE do mês bate com a receita do mês.
+import type { AtendimentoRealizado } from "./types";
+import { pctComissao, type ConfigFinanceira, type Saida } from "./financeiro";
 
-/**
- * Agrupa comissões por dia e devolve uma saída por dia, sob a categoria
- * "Despesa Comercial → Comissões de vendedores" (bate com o DRE_BUCKET).
- */
-export function comissoesParaSaidas(comissoes: ComissaoDetalhe[]): Saida[] {
-  const validas = comissoes.filter((c) => paraIso(c.dataAgendamento) && c.totalLiq > 0);
-  if (validas.length === 0) return [];
+export interface ComissaoCalculada {
+  profissional: string;
+  atendimentos: number;
+  faturado: number;
+  pct: number;
+  comissao: number;
+}
 
-  const grupos = new Map<string, { data: string; total: number; qtd: number; profs: Set<string> }>();
-  for (const c of validas) {
-    const data = paraIso(c.dataAgendamento);
-    const g = grupos.get(data) || { data, total: 0, qtd: 0, profs: new Set<string>() };
-    g.total += c.totalLiq;
-    g.qtd += 1;
-    if (c.profissional) g.profs.add(c.profissional);
-    grupos.set(data, g);
+const centavos = (n: number) => Math.round(n * 100) / 100;
+
+/** Comissão por profissional num conjunto de atendimentos. */
+export function comissaoPorProfissional(
+  atendimentos: AtendimentoRealizado[],
+  config: Pick<ConfigFinanceira, "comissaoPct" | "comissaoPadrao">
+): ComissaoCalculada[] {
+  const mapa = new Map<string, { atendimentos: number; faturado: number }>();
+  for (const a of atendimentos) {
+    if (!a.profissional || a.valor <= 0) continue;
+    const g = mapa.get(a.profissional) || { atendimentos: 0, faturado: 0 };
+    g.atendimentos += 1;
+    g.faturado += a.valor;
+    mapa.set(a.profissional, g);
+  }
+  return [...mapa.entries()]
+    .map(([profissional, g]) => {
+      const pct = pctComissao(config, profissional);
+      return { profissional, atendimentos: g.atendimentos, faturado: centavos(g.faturado), pct, comissao: centavos((g.faturado * pct) / 100) };
+    })
+    .sort((a, b) => b.comissao - a.comissao);
+}
+
+/** Uma saída por dia: "Despesa Comercial → Comissões de vendedores". */
+export function atendimentosParaSaidas(
+  atendimentos: AtendimentoRealizado[],
+  config: Pick<ConfigFinanceira, "comissaoPct" | "comissaoPadrao">
+): Saida[] {
+  const porDia = new Map<string, AtendimentoRealizado[]>();
+  for (const a of atendimentos) {
+    if (!a.data || a.valor <= 0) continue;
+    const lista = porDia.get(a.data) || [];
+    lista.push(a);
+    porDia.set(a.data, lista);
   }
 
-  return [...grupos.values()]
-    .sort((a, b) => b.data.localeCompare(a.data))
-    .map((g) => {
-      const quemFoi =
-        g.profs.size === 0
-          ? ""
-          : g.profs.size === 1
-            ? ` — ${[...g.profs][0]}`
-            : ` — ${g.profs.size} profissionais`;
+  return [...porDia.entries()]
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([data, lista]) => {
+      const porProf = comissaoPorProfissional(lista, config);
+      const total = centavos(porProf.reduce((s, p) => s + p.comissao, 0));
+      const quem = porProf.length === 1 ? porProf[0].profissional : `${porProf.length} profissionais`;
       return {
-        id: `ab-com:${g.data}`,
+        id: `ab-com:${data}`,
         tipo: "saida" as const,
-        dataVencimento: g.data,
-        dataPagamento: g.data,
-        descricao: `Comissões do dia${quemFoi} (${g.qtd} ${g.qtd === 1 ? "atendimento" : "atendimentos"})`,
+        dataVencimento: data,
+        dataPagamento: data,
+        descricao: `Comissões do dia — ${quem} (${lista.length} ${lista.length === 1 ? "atendimento" : "atendimentos"})`,
         categoria: "Despesa Comercial",
         tipoSaida: "Comissões de vendedores",
-        valorConta: Math.round(g.total * 100) / 100,
+        valorConta: total,
         juros: 0,
         forma: "",
         conta: "",
@@ -55,7 +77,8 @@ export function comissoesParaSaidas(comissoes: ComissaoDetalhe[]): Saida[] {
         geraReceita: true,
         parcela: "",
       };
-    });
+    })
+    .filter((s) => s.valorConta > 0);
 }
 
 /** Saídas vindas do AppBarber não podem ser editadas nem removidas à mão. */

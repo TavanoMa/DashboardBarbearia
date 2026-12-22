@@ -155,6 +155,8 @@ export default function ProfissionaisPage() {
   }, [prevPeriod.dataIni, prevPeriod.dataFim, currentStore]);
 
   useEffect(() => {
+    // Busca o período anterior no AppBarber só quando a aba de comparação abre.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (tab === "comparativo") fetchPrev();
   }, [tab, fetchPrev]);
 
@@ -481,7 +483,7 @@ export default function ProfissionaisPage() {
                       <h4 className="font-semibold text-lg truncate">{prof.nome}</h4>
                       <p className="text-xs text-muted">
                         <Scissors size={12} className="inline mr-1" />
-                        {prof.atendimentos} cortes realizados
+                        {prof.atendimentos} atendimentos realizados
                       </p>
                     </div>
                   </div>

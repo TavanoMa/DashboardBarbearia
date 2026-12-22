@@ -9,6 +9,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
+import { formatBRL, formatBRLShort } from "@/components/charts/ChartColors";
 
 interface RevenueChartProps {
   data: { dia: string; valor: number }[];
@@ -42,7 +43,7 @@ export default function RevenueChart({
               tick={{ fill: "#6b7280", fontSize: 12 }}
               tickLine={false}
               axisLine={false}
-              tickFormatter={(v) => `R$${v}`}
+              tickFormatter={(v) => formatBRLShort(Number(v))}
             />
             <Tooltip
               contentStyle={{
@@ -52,7 +53,7 @@ export default function RevenueChart({
                 color: "#e5e7eb",
               }}
               formatter={(value) => [
-                `R$ ${Number(value).toFixed(2)}`,
+                formatBRL(Number(value)),
                 "Faturamento",
               ]}
             />

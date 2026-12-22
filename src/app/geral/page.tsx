@@ -39,7 +39,14 @@ import {
 import { useOcultarValores } from "@/lib/ocultar";
 import { useStore } from "@/hooks/useStore";
 import { useDateRange } from "@/hooks/useDateRange";
-import type { Agendamento } from "@/lib/types";
+import type { Agendamento, ComandaDetalhe, FormaPagamentoResumo } from "@/lib/types";
+import { clientesUnicos, contarAusentes, contarCancelados, faturamentoComandas, qtdComandas } from "@/lib/formato";
+import { paraIso } from "@/lib/entradas-appbarber";
+
+interface FinLoja {
+  comandas: ComandaDetalhe[];
+  formasPagamento: FormaPagamentoResumo[];
+}
 
 const STORE_COLORS = [CATEGORICAL[0], CATEGORICAL[2], CATEGORICAL[4], CATEGORICAL[6]];
 
@@ -47,36 +54,42 @@ interface StoreData {
   storeId: string;
   storeName: string;
   agendamentos: Agendamento[];
+  comandas: ComandaDetalhe[];
   realizados: number;
   cancelados: number;
   ausentes: number;
+  /** Comandas (serviços + produtos) — regra única em src/lib/formato.ts. */
   faturamento: number;
-  ticketMedio: number;
+  nComandas: number;
+  servicosAgenda: number;
   clientesUnicos: number;
 }
 
 function buildStoreData(
   storeId: string,
   storeName: string,
-  agendamentos: Agendamento[]
+  agendamentos: Agendamento[],
+  fin: FinLoja | null
 ): StoreData {
-  const filtered = agendamentos.filter((a) => a.status !== "Bloqueado");
+  const filtered = agendamentos.filter((a) => a.status !== "Bloqueado" && a.servico !== "Bloqueado");
   const realizados = filtered.filter((a) => a.status === "Realizado");
-  const faturamento = realizados.reduce((s, a) => s + a.valor, 0);
-  const clientes = new Set(realizados.map((a) => a.cliente).filter(Boolean));
 
   return {
     storeId,
     storeName,
     agendamentos: filtered,
+    comandas: fin?.comandas ?? [],
     realizados: realizados.length,
-    cancelados: filtered.filter((a) => a.status === "Cancelado").length,
-    ausentes: filtered.filter((a) => a.status === "Ausente").length,
-    faturamento,
-    ticketMedio: realizados.length > 0 ? faturamento / realizados.length : 0,
-    clientesUnicos: clientes.size,
+    cancelados: contarCancelados(filtered),
+    ausentes: contarAusentes(filtered),
+    faturamento: faturamentoComandas(fin),
+    nComandas: qtdComandas(fin?.comandas),
+    servicosAgenda: realizados.reduce((s, a) => s + a.valor, 0),
+    clientesUnicos: clientesUnicos(filtered),
   };
 }
+
+const ticket = (fat: number, n: number) => (n > 0 ? fat / n : 0);
 
 export default function GeralPage() {
   const ocultarKey = useOcultarValores() ? "oculto" : "visivel"; // re-renderiza a página e força os gráficos a recalcular quando o olho muda
@@ -92,12 +105,13 @@ export default function GeralPage() {
     try {
       const results = await Promise.all(
         stores.map(async (s) => {
-          const res = await fetch(
-            `/api/agendamentos?dataIni=${dataIni}&dataFim=${dataFim}&store=${s.id}`
-          );
-          if (!res.ok) return buildStoreData(s.id, s.name, []);
-          const data: Agendamento[] = await res.json();
-          return buildStoreData(s.id, s.name, data);
+          const [rAg, rFin] = await Promise.all([
+            fetch(`/api/agendamentos?dataIni=${dataIni}&dataFim=${dataFim}&store=${s.id}`),
+            fetch(`/api/financeiro?dataIni=${dataIni}&dataFim=${dataFim}&store=${s.id}`),
+          ]);
+          const data: Agendamento[] = rAg.ok ? await rAg.json() : [];
+          const fin: FinLoja | null = rFin.ok ? await rFin.json() : null;
+          return buildStoreData(s.id, s.name, data, fin);
         })
       );
       setStoresData(results);
@@ -109,6 +123,8 @@ export default function GeralPage() {
   }, [stores, dataIni, dataFim]);
 
   useEffect(() => {
+    // Busca dados do AppBarber (sistema externo) quando período/loja mudam.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchAll();
   }, [fetchAll]);
 
@@ -120,7 +136,9 @@ export default function GeralPage() {
     const totalAusentes = storesData.reduce((s, d) => s + d.ausentes, 0);
     const totalAgendamentos = storesData.reduce((s, d) => s + d.agendamentos.length, 0);
     const totalClientes = storesData.reduce((s, d) => s + d.clientesUnicos, 0);
-    const ticketMedio = totalRealizados > 0 ? totalFaturamento / totalRealizados : 0;
+    const totalComandas = storesData.reduce((s, d) => s + d.nComandas, 0);
+    const totalServicosAgenda = storesData.reduce((s, d) => s + d.servicosAgenda, 0);
+    const ticketMedio = ticket(totalFaturamento, totalComandas);
     const taxaRealizacao = totalAgendamentos > 0 ? (totalRealizados / totalAgendamentos) * 100 : 0;
 
     return {
@@ -130,6 +148,8 @@ export default function GeralPage() {
       ausentes: totalAusentes,
       agendamentos: totalAgendamentos,
       clientes: totalClientes,
+      comandas: totalComandas,
+      servicosAgenda: totalServicosAgenda,
       ticketMedio,
       taxaRealizacao,
     };
@@ -160,14 +180,16 @@ export default function GeralPage() {
   const dailyData = useMemo(() => {
     const dayMap = new Map<string, Record<string, number>>();
 
+    // Por dia, somando as comandas (mesma base do faturamento).
     for (const store of storesData) {
-      const realizados = store.agendamentos.filter((a) => a.status === "Realizado");
-      for (const a of realizados) {
-        const dia = a.dataIni.split(" ")[0] || "";
+      for (const c of store.comandas) {
+        const iso = paraIso(c.dataCadastro);
+        if (!iso) continue;
+        const dia = `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
         if (!dayMap.has(dia)) dayMap.set(dia, {});
         const entry = dayMap.get(dia)!;
-        entry[store.storeName] = (entry[store.storeName] || 0) + a.valor;
-        entry["Total"] = (entry["Total"] || 0) + a.valor;
+        entry[store.storeName] = (entry[store.storeName] || 0) + c.valorBruto;
+        entry["Total"] = (entry["Total"] || 0) + c.valorBruto;
       }
     }
 
@@ -205,16 +227,16 @@ export default function GeralPage() {
         {/* KPI Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <MetricCard
-            title="Faturamento Total"
+            title="Faturamento Total (comandas)"
             value={formatBRL(totals.faturamento)}
-            subtitle={`Ticket médio: ${formatBRL(totals.ticketMedio)}`}
+            subtitle={`Ticket médio: ${formatBRL(totals.ticketMedio)} · ${totals.comandas} comandas`}
             icon={DollarSign}
             color="accent"
           />
           <MetricCard
             title="Realizados"
             value={totals.realizados}
-            subtitle={`${formatBRL(totals.faturamento)} faturado`}
+            subtitle={`${formatBRL(totals.servicosAgenda)} em serviços (agenda)`}
             icon={CheckCircle}
             color="success"
           />
@@ -248,7 +270,7 @@ export default function GeralPage() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <p className="text-xs text-muted">Faturamento</p>
+                  <p className="text-xs text-muted">Faturamento (comandas)</p>
                   <p className="text-xl font-bold" style={{ color: STORE_COLORS[i % STORE_COLORS.length] }}>
                     {formatBRL(store.faturamento)}
                   </p>
@@ -256,10 +278,11 @@ export default function GeralPage() {
                 <div>
                   <p className="text-xs text-muted">Realizados</p>
                   <p className="text-xl font-bold">{store.realizados}</p>
+                  <p className="text-xs text-muted">{formatBRL(store.servicosAgenda)} em serviços (agenda)</p>
                 </div>
                 <div>
                   <p className="text-xs text-muted">Ticket Médio</p>
-                  <p className="text-lg font-semibold">{formatBRL(store.ticketMedio)}</p>
+                  <p className="text-lg font-semibold">{formatBRL(ticket(store.faturamento, store.nComandas))}</p>
                 </div>
                 <div>
                   <p className="text-xs text-muted">Clientes Únicos</p>
@@ -341,7 +364,7 @@ export default function GeralPage() {
           <div className="bg-card-bg border border-card-border rounded-xl p-5">
             <h3 className="font-semibold mb-4 flex items-center gap-2">
               <TrendingUp size={18} className="text-accent" />
-              Faturamento Diário
+              Faturamento Diário (comandas)
             </h3>
             <ResponsiveContainer key={ocultarKey} width="100%" height={300}>
               <LineChart data={dailyData}>

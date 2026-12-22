@@ -6,8 +6,10 @@ import type {
   FinanceiroGraficoMes,
 } from "./types";
 import { getActiveSessions, getActiveSessionsSync, type StoreSessions } from "./appbarber-auth";
+import { parseMoneyBR } from "./parser";
 
 const BASE_URL = "https://sistema.appbarber.com.br";
+const parseMoneyRaw = parseMoneyBR;
 
 // ---------------------------------------------------------------------------
 // Multi-store config — now powered by appbarber-auth session manager
@@ -351,8 +353,3 @@ export async function isSessionConfigured(storeId?: string): Promise<boolean> {
   return !!config?.phpSessionId;
 }
 
-function parseMoneyRaw(val: string): number {
-  if (!val) return 0;
-  const cleaned = val.replace("R$", "").replace(/\s/g, "").replace(/\./g, "").replace(",", ".");
-  return parseFloat(cleaned) || 0;
-}

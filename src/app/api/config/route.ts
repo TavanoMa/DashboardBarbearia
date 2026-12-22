@@ -7,6 +7,7 @@ import {
   getCredentials,
   getAllCredentials,
   saveCredentials,
+  mascarar,
   type StoreSessions,
 } from "@/lib/appbarber-auth";
 
@@ -24,9 +25,9 @@ export async function GET(request: NextRequest) {
       stores: sessions.map((s) => ({
         id: s.id,
         name: s.name,
-        cookiePreview: s.phpSessionId ? `${s.phpSessionId.slice(0, 6)}...${s.phpSessionId.slice(-4)}` : null,
+        cookiePreview: s.phpSessionId ? mascarar(s.phpSessionId) : null,
         cookiesMatch: sessions.length > 1 ? sessions[0].phpSessionId === sessions[1]?.phpSessionId : null,
-        appblzId: s.appblzId,
+        appblzId: mascarar(s.appblzId),
         establishmentCode: s.establishmentCode,
         lastVerified: s.lastVerified ? new Date(s.lastVerified).toISOString() : null,
       })),

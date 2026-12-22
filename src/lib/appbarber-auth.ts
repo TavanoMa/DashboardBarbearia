@@ -8,6 +8,7 @@ const CONFIG_PATH = join(process.cwd(), ".appbarber.json");
 const KV_SESSIONS_KEY = "appbarber:sessions";
 const KV_CREDENTIALS_KEY = "appbarber:credentials";
 const KV_KEEPALIVE_LOG_KEY = "appbarber:keepalive-log";
+const KV_SYNC_LOG_KEY = "appbarber:sync-log";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -29,6 +30,7 @@ export interface StoreSessions {
   lastVerified?: number; // timestamp
   lastStatus?: SessionStatus; // resultado do último keepalive
   statusSince?: number; // desde quando está em lastStatus
+  lastReason?: string; // por que não está "active" (último teste)
 }
 
 export interface CredentialSet {
@@ -411,8 +413,16 @@ export async function mergeAndSaveSessions(
   const newIds = new Set(newSessions.map(s => s.id));
   const kept = existing.filter(s => !newIds.has(s.id));
 
+  // Quem chega sem APPBLZ_ID (login por senha, cookie colado sem ele) herda o
+  // da mesma loja: gravar "" deixava a loja sem dados ("Informe o ID").
+  const comAppblz = newSessions.map((n) => {
+    if (n.appblzId) return n;
+    const antigo = existing.find((s) => s.id === n.id);
+    return antigo?.appblzId ? { ...n, appblzId: antigo.appblzId } : n;
+  });
+
   // Merge: kept existing + new
-  const merged = [...kept, ...newSessions];
+  const merged = [...kept, ...comAppblz];
 
   // Save merged sessions
   await saveSessions(merged);
@@ -678,6 +688,7 @@ export async function keepAliveSessions(): Promise<KeepAliveResult[]> {
         ...c,
         lastStatus: r.status,
         statusSince: r.statusSince,
+        lastReason: r.reason,
         lastVerified: r.alive ? now : c.lastVerified,
       };
     });
@@ -705,6 +716,44 @@ export async function keepAliveSessions(): Promise<KeepAliveResult[]> {
   }
 
   return results;
+}
+
+// ---------------------------------------------------------------------------
+// Histórico de sincronizações vindas da extensão
+// ---------------------------------------------------------------------------
+
+export type MotivoSync = "manual" | "autoRefresh" | "cookieChange" | "periodic" | "outro";
+export const MOTIVOS_SYNC: MotivoSync[] = ["manual", "autoRefresh", "cookieChange", "periodic", "outro"];
+
+export interface SyncLogEntry {
+  timestamp: string;
+  storeId: string;
+  motivo: MotivoSync;
+  /** gravado = cookie novo salvo; igual = mesmo cookie; recusado = pior que o atual; rejeitado = AppBarber recusou */
+  resultado: "gravado" | "igual" | "recusado" | "rejeitado";
+  status?: SessionStatus;
+  reason?: string;
+}
+
+/** Registra uma sincronização (serve para provar no /api/diagnostics que a renovação automática roda). */
+export async function registrarSync(e: Omit<SyncLogEntry, "timestamp">): Promise<void> {
+  try {
+    const prev = (await kvGet<SyncLogEntry[]>(KV_SYNC_LOG_KEY)) || [];
+    await kvSet(KV_SYNC_LOG_KEY, [...prev.slice(-199), { timestamp: new Date().toISOString(), ...e }]);
+  } catch {
+    // histórico é diagnóstico: falhar aqui não pode impedir a sincronização
+  }
+}
+
+export async function getSyncLog(): Promise<SyncLogEntry[]> {
+  return (await kvGet<SyncLogEntry[]>(KV_SYNC_LOG_KEY)) || [];
+}
+
+/** Mostra só o começo e o fim de um cookie (nunca expor o valor inteiro). */
+export function mascarar(valor: string | undefined | null): string {
+  if (!valor) return "(vazio)";
+  if (valor.length <= 10) return "***";
+  return `${valor.slice(0, 4)}…${valor.slice(-3)} (len=${valor.length})`;
 }
 
 /**

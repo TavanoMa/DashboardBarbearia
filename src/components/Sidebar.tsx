@@ -26,29 +26,55 @@ import {
   Percent,
   FileBarChart,
   LogOut,
+  Receipt,
+  BarChart3,
+  Landmark,
 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { useStore } from "@/hooks/useStore";
 import { useFinanceiroLocal } from "@/hooks/useFinanceiroLocal";
 import type { ChaveTexto } from "@/lib/linguagem";
 
-const menuItems: { href: string; label: string; icon: typeof Wallet; texto?: ChaveTexto }[] = [
-  { href: "/", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/dia", label: "Dia", icon: CalendarDays },
-  { href: "/geral", label: "Visão Geral", icon: Building2 },
-  { href: "/agendamentos", label: "Agendamentos", icon: Calendar },
-  { href: "/financeiro", label: "Financeiro", icon: DollarSign },
-  { href: "/comissoes", label: "Comissões", icon: Percent },
-  { href: "/fluxo-caixa", label: "Fluxo de Caixa", icon: Wallet, texto: "menu_fluxo" },
-  { href: "/dre", label: "DRE", icon: FileBarChart, texto: "menu_dre" },
-  { href: "/lancamentos", label: "Lançamentos", icon: ArrowLeftRight, texto: "menu_lanc" },
-  { href: "/estoque", label: "Estoque", icon: Package },
-  { href: "/resumo", label: "Resumo", icon: ClipboardList },
-  { href: "/profissionais", label: "Profissionais", icon: Scissors },
-  { href: "/clientes", label: "Clientes", icon: Users },
-  { href: "/comparativo", label: "Comparar Lojas", icon: GitCompareArrows },
-  { href: "/comparar-profissionais", label: "Comparar Profissionais", icon: UserRoundSearch },
-  { href: "/configuracoes", label: "Configurações", icon: Settings },
+type ItemMenu = { href: string; label: string; icon: typeof Wallet; texto?: ChaveTexto };
+
+const secoes: { titulo: string; itens: ItemMenu[] }[] = [
+  {
+    titulo: "Operação",
+    itens: [
+      { href: "/", label: "Dashboard", icon: LayoutDashboard },
+      { href: "/dia", label: "Dia", icon: CalendarDays },
+      { href: "/geral", label: "Visão Geral", icon: Building2 },
+      { href: "/agendamentos", label: "Agendamentos", icon: Calendar },
+      { href: "/profissionais", label: "Profissionais", icon: Scissors },
+      { href: "/clientes", label: "Clientes", icon: Users },
+      { href: "/estoque", label: "Estoque", icon: Package },
+      { href: "/resumo", label: "Resumo", icon: ClipboardList },
+    ],
+  },
+  {
+    titulo: "Financeiro",
+    itens: [
+      { href: "/financeiro", label: "Financeiro", icon: DollarSign },
+      { href: "/comissoes", label: "Comissões", icon: Percent },
+      { href: "/lancamentos", label: "Lançamentos", icon: ArrowLeftRight, texto: "menu_lanc" },
+      { href: "/contas", label: "Contas e Metas", icon: Receipt },
+      { href: "/fluxo-caixa", label: "Fluxo de Caixa", icon: Wallet, texto: "menu_fluxo" },
+      { href: "/dre", label: "DRE", icon: FileBarChart, texto: "menu_dre" },
+      { href: "/painel", label: "Painel Anual", icon: BarChart3 },
+      { href: "/estrutura", label: "Estrutura", icon: Landmark },
+    ],
+  },
+  {
+    titulo: "Comparar",
+    itens: [
+      { href: "/comparativo", label: "Comparar Lojas", icon: GitCompareArrows },
+      { href: "/comparar-profissionais", label: "Comparar Profissionais", icon: UserRoundSearch },
+    ],
+  },
+  {
+    titulo: "",
+    itens: [{ href: "/configuracoes", label: "Configurações", icon: Settings }],
+  },
 ];
 
 export default function Sidebar() {
@@ -59,10 +85,6 @@ export default function Sidebar() {
   const dropdownRef = useRef<HTMLDivElement>(null);
   const { stores, currentStore, currentStoreName, setCurrentStore } = useStore();
   const { t } = useFinanceiroLocal();
-
-  useEffect(() => {
-    setMobileOpen(false);
-  }, [pathname]);
 
   useEffect(() => {
     if (mobileOpen) {
@@ -203,8 +225,16 @@ export default function Sidebar() {
           </div>
         )}
 
-        <nav className="flex-1 py-4 space-y-1 overflow-y-auto">
-          {menuItems.map((item) => {
+        <nav className="flex-1 py-3 overflow-y-auto">
+          {secoes.map((secao, i) => (
+            <div key={secao.titulo || i} className={i > 0 ? "mt-3 pt-3 border-t border-white/10" : ""}>
+              {secao.titulo && !collapsed && (
+                <p className="px-6 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-sidebar-text/40">
+                  {secao.titulo}
+                </p>
+              )}
+              <div className="space-y-0.5">
+          {secao.itens.map((item) => {
             const isActive =
               pathname === item.href ||
               (item.href !== "/" && pathname.startsWith(item.href));
@@ -213,7 +243,8 @@ export default function Sidebar() {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-3 px-4 py-2.5 mx-2 rounded-lg transition-colors ${
+                onClick={() => setMobileOpen(false)}
+                className={`flex items-center gap-3 px-4 py-2 mx-2 rounded-lg text-sm transition-colors ${
                   isActive
                     ? "bg-accent text-sidebar-bg font-medium"
                     : "text-sidebar-text/70 hover:bg-white/5 hover:text-white"
@@ -225,6 +256,9 @@ export default function Sidebar() {
               </Link>
             );
           })}
+              </div>
+            </div>
+          ))}
         </nav>
 
         <button

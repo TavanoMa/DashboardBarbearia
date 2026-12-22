@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { TriangleAlert } from "lucide-react";
+import Link from "next/link";
+import { Info, Loader2, TriangleAlert } from "lucide-react";
 import Header from "@/components/Header";
 import ModoBarbeiroToggle from "@/components/ModoBarbeiroToggle";
 import Pill from "@/components/financeiro/Pill";
@@ -9,11 +10,8 @@ import MesSelect from "@/components/financeiro/MesSelect";
 import ModoEntradasSelect from "@/components/financeiro/ModoEntradasSelect";
 import { useFinanceiroLocal } from "@/hooks/useFinanceiroLocal";
 import {
-  CAIXA_MINIMO,
-  CAIXA_SEGURO,
-  MARGEM_SEGURANCA,
   atrasados,
-  calcControle,
+  caixaSeguro,
   calcProjecao,
   calcRealizado,
   ddmm,
@@ -22,9 +20,26 @@ import {
   mesRelativo,
   saldoAntesDe,
   saldoPorConta,
+  type LinhaControle,
+  type LinhaProjecao,
   type StatusCaixa,
   type StatusNecessidade,
 } from "@/lib/financeiro";
+
+/** Controle da Projeção com o caixa mínimo e a margem configurados da loja. */
+function controleCom(projecao: LinhaProjecao[], minimo: number, seguro: number): LinhaControle[] {
+  return projecao.map((p) => {
+    const deficit = Math.min(0, p.saldoProjetado);
+    return {
+      data: p.data,
+      saldoProjetado: p.saldoProjetado,
+      deficit,
+      emDeficit: deficit < 0,
+      necessidade: Math.max(0, seguro - p.saldoProjetado),
+      status: p.saldoProjetado >= seguro ? "Ideal" : p.saldoProjetado >= minimo ? "Saudável" : "Abaixo",
+    };
+  });
+}
 
 type Aba = "realizado" | "projecao" | "controle";
 
@@ -33,7 +48,10 @@ const tomNecessidade = (s: StatusNecessidade) => (s === "Ideal" ? "pos" : s === 
 const cor = (n: number) => (n > 0 ? "text-success" : n < 0 ? "text-danger" : "text-muted");
 
 export default function FluxoCaixaPage() {
-  const { pronto, hoje, dados, t, op, cifra, cifraNum, ocultarValores } = useFinanceiroLocal();
+  const { pronto, hoje, dados, t, op, cifra, cifraNum, ocultarValores, config, carregandoEntradas, modoBarbeiro } = useFinanceiroLocal();
+  const seguro = caixaSeguro(config);
+  const semContas = dados.contasBancarias.length === 0;
+  const tx = (normal: string, barbeiro: string) => (modoBarbeiro ? barbeiro : normal);
   const [aba, setAba] = useState<Aba>("realizado");
   const [offset, setOffset] = useState(0);
   const menos = (n: number) => `${ocultarValores ? "" : "−"}${cifraNum(n)}`;
@@ -44,8 +62,12 @@ export default function FluxoCaixaPage() {
     const saldoIni = saldoAntesDe(dados.contasBancarias, dados.lancamentos, periodo.inicio);
     const realizado = calcRealizado(dados.lancamentos, saldoIni, periodo.ano, periodo.mes, periodo.ateDia);
     const saldoFim = realizado.length ? realizado[realizado.length - 1].saldoFinal : saldoIni;
-    const projecao = periodo.fechado ? [] : calcProjecao(dados.contasPrevistas, saldoFim, hojeIso, periodo.ano, periodo.mes);
-    const controle = calcControle(projecao);
+    // Projeção só faz sentido com contas a pagar/receber em aberto no resto do mês.
+    const temPrevistas = dados.contasPrevistas.some(
+      (c) => !c.pago && c.vencimento >= hojeIso && c.vencimento <= isoDate(new Date(periodo.ano, periodo.mes + 1, 0))
+    );
+    const projecao = periodo.fechado || !temPrevistas ? [] : calcProjecao(dados.contasPrevistas, saldoFim, hojeIso, periodo.ano, periodo.mes);
+    const controle = controleCom(projecao, config.caixaMinimo, seguro);
     const menor = controle.length
       ? controle.reduce((m, c) => (c.saldoProjetado < m.saldoProjetado ? c : m), controle[0])
       : null;
@@ -62,7 +84,7 @@ export default function FluxoCaixaPage() {
       totalEntradas: realizado.reduce((s, r) => s + r.entradas, 0),
       totalSaidas: realizado.reduce((s, r) => s + r.saidas, 0),
     };
-  }, [dados, hoje, offset]);
+  }, [dados, hoje, offset, config.caixaMinimo, seguro]);
 
   const header = (
     <Header
@@ -97,7 +119,14 @@ export default function FluxoCaixaPage() {
         : t("c_menor_ok");
   const maiorConta = Math.max(1, ...calc.contas.map((c) => c.saldo));
   const resultadoMes = calc.totalEntradas - calc.totalSaidas;
-  const textoSemProj = periodo.fechado ? t("sem_proj_fechado") : t("sem_proj");
+  const semProj = periodo.fechado ? (
+    t("sem_proj_fechado")
+  ) : (
+    <>
+      {tx("Nenhuma conta a pagar ou a receber em aberto até o fim do mês.", "Nenhuma conta para pagar ou receber até o fim do mês.")}{" "}
+      <Link href="/contas" className="text-accent hover:underline">{tx("Cadastrar contas", "Cadastrar")}</Link>
+    </>
+  );
 
   return (
     <>
@@ -105,11 +134,40 @@ export default function FluxoCaixaPage() {
       <main className="flex-1 p-4 sm:p-6 space-y-5 overflow-auto">
         <ModoEntradasSelect />
 
+        {carregandoEntradas && (
+          <div role="status" className="flex items-center gap-2 rounded-xl border border-card-border bg-card-bg px-4 py-3 text-sm text-muted">
+            <Loader2 size={16} className="animate-spin" />
+            {tx("Carregando as vendas do AppBarber…", "Buscando as vendas no AppBarber…")}
+          </div>
+        )}
+
+        {semContas && (
+          <div role="note" className="flex gap-3 items-start rounded-xl border border-accent/40 bg-accent/5 px-4 py-3 text-sm">
+            <Info size={18} className="text-accent shrink-0 mt-0.5" />
+            <p>
+              {tx(
+                "O saldo abaixo começa em zero porque nenhuma conta bancária foi cadastrada. ",
+                "O saldo começa do zero porque você ainda não cadastrou quanto tem no banco. "
+              )}
+              <Link href="/contas?aba=bancos" className="text-accent font-medium hover:underline">
+                {tx("Cadastre o saldo das contas para o caixa ficar real", "Cadastre o saldo para o caixa ficar certo")}
+              </Link>
+              .
+            </p>
+          </div>
+        )}
+
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <Card
-            label={periodo.fechado ? t("c_saldo_fim") : t("c_saldo")}
+            label={semContas ? tx("Resultado acumulado", "Sobrou no ano") : periodo.fechado ? t("c_saldo_fim") : t("c_saldo")}
             valor={cifra(calc.saldoFim)}
-            sub={periodo.fechado ? `${t("c_fechado")} · ${ddmm(periodo.fim)}` : t("c_saldo_sub")}
+            sub={
+              semContas
+                ? tx("Entradas − saídas desde janeiro, sem saldo inicial", "Entrou menos saiu, desde janeiro")
+                : periodo.fechado
+                  ? `${t("c_fechado")} · ${ddmm(periodo.fim)}`
+                  : t("c_saldo_sub")
+            }
             tom={calc.saldoFim >= 0 ? "pos" : "neg"}
           />
           <Card label={t("c_entradas")} valor={cifra(calc.totalEntradas)} sub={t("c_entradas_sub")} />
@@ -126,7 +184,7 @@ export default function FluxoCaixaPage() {
           )}
         </div>
 
-        {menor && menor.status === "Abaixo" && (
+        {!semContas && menor && menor.status === "Abaixo" && (
           <div role="status" className="flex gap-3 items-start rounded-xl border border-warning/60 bg-warning/10 px-4 py-3">
             <TriangleAlert size={20} className="text-warning shrink-0 mt-0.5" />
             <div className="text-sm">
@@ -136,7 +194,7 @@ export default function FluxoCaixaPage() {
               <p className="text-muted">
                 {t("al_texto1")} <strong className="text-foreground font-mono">{cifra(menor.saldoProjetado)}</strong>.{" "}
                 {t("al_texto2")} <strong className="text-foreground font-mono">{cifra(menor.necessidade)}</strong>{" "}
-                {t("al_texto3")} ({cifra(CAIXA_SEGURO)}).
+                {t("al_texto3")} ({cifra(seguro)}).
               </p>
             </div>
           </div>
@@ -145,6 +203,12 @@ export default function FluxoCaixaPage() {
         <div className="grid grid-cols-1 lg:grid-cols-[1.3fr_1fr] gap-3">
           <div className="bg-card-bg border border-card-border rounded-xl p-4">
             <h3 className="text-sm font-semibold mb-3">{t("p_onde")}</h3>
+            {semContas ? (
+              <p className="text-sm text-muted">
+                {tx("Nenhuma conta cadastrada. ", "Você ainda não cadastrou suas contas. ")}
+                <Link href="/contas?aba=bancos" className="text-accent hover:underline">{tx("Cadastrar contas bancárias", "Cadastrar")}</Link>
+              </p>
+            ) : (
             <div className="space-y-3">
               {calc.contas.map((c) => (
                 <div key={c.nome} className="text-sm">
@@ -164,16 +228,20 @@ export default function FluxoCaixaPage() {
                 <span className="font-mono tabular-nums">{cifra(calc.contas.reduce((s, c) => s + c.saldo, 0))}</span>
               </div>
             </div>
+            )}
           </div>
           <div className="bg-card-bg border border-card-border rounded-xl p-4">
             <h3 className="text-sm font-semibold mb-3">{t("p_regras")}</h3>
             <dl className="space-y-2 text-sm">
-              <Regra label={t("r_min")} valor={cifra(CAIXA_MINIMO)} />
-              <Regra label={t("r_margem")} valor={`${MARGEM_SEGURANCA * 100}%`} />
-              <Regra label={t("r_seguro")} valor={cifra(CAIXA_SEGURO)} />
+              <Regra label={t("r_min")} valor={cifra(config.caixaMinimo)} />
+              <Regra label={t("r_margem")} valor={`${Math.round(config.margemSeguranca * 1000) / 10}%`} />
+              <Regra label={t("r_seguro")} valor={cifra(seguro)} />
               <Regra label={t("r_recatr")} valor={cifra(calc.atrasados.receber)} alerta={calc.atrasados.receber > 0} />
               <Regra label={t("r_pagatr")} valor={cifra(calc.atrasados.pagar)} alerta={calc.atrasados.pagar > 0} />
             </dl>
+            <Link href="/contas?aba=metas" className="inline-block mt-3 text-xs text-accent hover:underline">
+              {tx("Ajustar caixa mínimo e margem", "Mudar esses valores")}
+            </Link>
           </div>
         </div>
 
@@ -229,7 +297,7 @@ export default function FluxoCaixaPage() {
         )}
 
         {aba === "projecao" && (
-          calc.projecao.length === 0 ? <Vazio texto={textoSemProj} /> : (
+          calc.projecao.length === 0 ? <Vazio>{semProj}</Vazio> : (
             <Tabela nota={t("nota_proj")}>
               <thead>
                 <tr>
@@ -264,12 +332,13 @@ export default function FluxoCaixaPage() {
         )}
 
         {aba === "controle" && (
-          calc.controle.length === 0 ? <Vazio texto={textoSemProj} /> : (
+          calc.controle.length === 0 ? <Vazio>{semProj}</Vazio> : (
             <Tabela nota={t("nota_ctrl")}>
               <thead>
                 <tr>
                   <Th>{t("th_data")}</Th><Th num>{t("th_sproj")}</Th><Th num>{t("th_def")}</Th>
-                  <Th>{t("th_sdef")}</Th><Th num>{t("th_nec")}</Th><Th>{t("th_snec")}</Th>
+                  <Th>{t("th_sdef")}</Th>
+                  {!semContas && <><Th num>{t("th_nec")}</Th><Th>{t("th_snec")}</Th></>}
                 </tr>
               </thead>
               <tbody>
@@ -279,8 +348,12 @@ export default function FluxoCaixaPage() {
                     <Td num>{cifraNum(c.saldoProjetado)}</Td>
                     <Td num className={c.emDeficit ? "text-danger" : "text-muted"}>{cifraNum(c.deficit)}</Td>
                     <Td><Pill tom={c.emDeficit ? "neg" : "neu"}>{t(c.emDeficit ? "s_deficit" : "s_ok")}</Pill></Td>
-                    <Td num className={c.necessidade > 0 ? "text-danger" : "text-muted"}>{cifraNum(c.necessidade)}</Td>
-                    <Td><Pill tom={tomNecessidade(c.status)}>{t(`s_${c.status}`)}</Pill></Td>
+                    {!semContas && (
+                      <>
+                        <Td num className={c.necessidade > 0 ? "text-danger" : "text-muted"}>{cifraNum(c.necessidade)}</Td>
+                        <Td><Pill tom={tomNecessidade(c.status)}>{t(`s_${c.status}`)}</Pill></Td>
+                      </>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -338,6 +411,6 @@ function Td({ children, num: n, muted, className = "", colSpan }: { children?: R
   );
 }
 
-function Vazio({ texto }: { texto: string }) {
-  return <div className="bg-card-bg border border-card-border rounded-xl p-10 text-center text-sm text-muted">{texto}</div>;
+function Vazio({ children }: { children: React.ReactNode }) {
+  return <div className="bg-card-bg border border-card-border rounded-xl p-10 text-center text-sm text-muted">{children}</div>;
 }

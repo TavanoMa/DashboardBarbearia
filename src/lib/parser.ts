@@ -12,6 +12,7 @@ import type {
   FinanceiroTransacao,
   ComandaDetalhe,
   FormaPagamentoResumo,
+  AtendimentoRealizado,
 } from "./types";
 
 export function parseStatus(statusHtml: string): StatusAgendamento {
@@ -35,14 +36,25 @@ export function parseStatus(statusHtml: string): StatusAgendamento {
 }
 
 export function parseValor(valor: string): number {
-  if (!valor || valor.trim() === "") return 0;
-  return parseFloat(valor.replace(/\./g, "").replace(",", ".")) || 0;
+  return parseMoneyBR(valor);
 }
 
-export function parseMoneyBR(val: string): number {
+/**
+ * Valor em dinheiro vindo do AppBarber. Quase sempre vem no formato BR
+ * ("1.234,56"), mas alguns campos (ex.: ValorProfissional do estoque) vêm com
+ * ponto decimal ("4.50") — tirar todos os pontos transformava 4,50 em 450.
+ * Sem vírgula e com 1–2 dígitos depois do último ponto = ponto decimal.
+ */
+export function parseMoneyBR(val: string | number | null | undefined): number {
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
   if (!val) return 0;
-  const cleaned = val.replace("R$", "").replace(/\s/g, "").replace(/\./g, "").replace(",", ".");
-  return parseFloat(cleaned) || 0;
+  const s = String(val).replace("R$", "").replace(/\s/g, "");
+  if (!s) return 0;
+  let normalizado: string;
+  if (s.includes(",")) normalizado = s.replace(/\./g, "").replace(",", ".");
+  else if (/^-?\d+\.\d{1,2}$/.test(s)) normalizado = s;
+  else normalizado = s.replace(/\./g, "");
+  return parseFloat(normalizado) || 0;
 }
 
 function extrairHora(dataStr: string): string {
@@ -65,7 +77,7 @@ export function parseAgendamento(raw: AgendamentoRaw): Agendamento {
     valor: parseValor(raw.Valor),
     formaPgto: raw.FormaPgto,
     status: parseStatus(raw.Status),
-    obs: raw.Obs.trim(),
+    obs: (raw.Obs || "").trim(),
     tipo: raw.Tipo,
     email: raw.Email,
   };
@@ -73,6 +85,34 @@ export function parseAgendamento(raw: AgendamentoRaw): Agendamento {
 
 export function parseAgendamentos(rawList: AgendamentoRaw[]): Agendamento[] {
   return rawList.map(parseAgendamento);
+}
+
+/** "dd/mm/aaaa[ hh:mm]" ou "aaaa-mm-dd..." → "aaaa-mm-dd" ("" se não reconhecer). */
+export function dataIso(bruto: string): string {
+  const s = (bruto || "").trim();
+  const br = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (br) return `${br[3]}-${br[2]}-${br[1]}`;
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return iso ? `${iso[1]}-${iso[2]}-${iso[3]}` : "";
+}
+
+/** Só os atendimentos com status Realizado — base do cálculo de comissão. */
+export function parseAtendimentosRealizados(rawList: AgendamentoRaw[]): AtendimentoRealizado[] {
+  const out: AtendimentoRealizado[] = [];
+  for (const raw of rawList || []) {
+    if (!raw || parseStatus(raw.Status || "") !== "Realizado") continue;
+    const data = dataIso(raw.DataIni);
+    const valor = parseMoneyBR(raw.Valor);
+    if (!data || valor <= 0) continue;
+    out.push({
+      data,
+      profissional: (raw.Profissional || "").trim(),
+      servico: (raw.Servico || "").trim(),
+      cliente: (raw.Cliente || "").trim(),
+      valor,
+    });
+  }
+  return out;
 }
 
 export function calcularMetricas(agendamentos: Agendamento[]): MetricasDia {

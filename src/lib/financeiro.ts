@@ -8,6 +8,34 @@ export const META_MENSAL = 60000;
 
 export const CATEGORIAS_ENTRADA = ["Serviço", "Produtos", "Outros"] as const;
 export const FORMAS_PAGAMENTO = ["Dinheiro", "Pix", "Cartão Débito", "Cartão Crédito", "Boleto", "Outros"] as const;
+export type FormaPagamento = (typeof FORMAS_PAGAMENTO)[number];
+
+/** Grupos de forma de pagamento usados nos indicadores da planilha (ENTRADAS). */
+export const GRUPOS_PAGAMENTO = ["Dinheiro", "Pix", "Cartões", "Boleto", "Outros"] as const;
+
+const semAcento = (s: string) =>
+  (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
+
+/**
+ * Traduz o nome que o AppBarber (ou o usuário) dá à forma de pagamento para uma
+ * das FORMAS_PAGAMENTO. O AppBarber manda variações como "Cartão de Débito "
+ * (com "de" e espaço no fim), "PIX", "Crédito à vista".
+ */
+export function normalizarForma(bruto: string): FormaPagamento {
+  const s = semAcento(bruto);
+  if (!s) return "Outros";
+  if (s.includes("pix")) return "Pix";
+  if (s.includes("debito")) return "Cartão Débito";
+  if (s.includes("credito") || s.includes("cartao")) return "Cartão Crédito";
+  if (s.includes("dinheiro") || s.includes("especie")) return "Dinheiro";
+  if (s.includes("boleto")) return "Boleto";
+  return "Outros";
+}
+
+export const grupoPagamento = (forma: string): (typeof GRUPOS_PAGAMENTO)[number] => {
+  const f = normalizarForma(forma);
+  return f === "Cartão Débito" || f === "Cartão Crédito" ? "Cartões" : f;
+};
 
 // Taxa da maquininha por forma de pagamento (% sobre o valor cobrado).
 export const TAXA_CARTAO: Record<string, number> = {
@@ -43,7 +71,7 @@ export const CATEGORIAS_SAIDA: { nome: string; tipos: string[] }[] = [
   { nome: "Despesa Administrativa", tipos: ["Salários administrativos", "Encargos trabalhistas (adm)", "RH / recrutamento", "Treinamentos", "Materiais de escritório", "Consultorias (jurídica, contábil, etc.)", "Softwares administrativos", "Despesas com diretoria"] },
   { nome: "Despesa Comercial", tipos: ["Agência de marketing", "Tráfego pago", "Comissões de vendedores", "Salários equipe comercial", "CRM de vendas", "Materiais promocionais", "Eventos / feiras", "Prospecção (ligações, ferramentas)"] },
   { nome: "Despesa Financeira", tipos: ["Juros de empréstimos", "Juros de financiamentos", "Multas e encargos", "Tarifas bancárias", "Taxas de antecipação de recebíveis", "Descontos concedidos (financeiros)"] },
-  { nome: "Despesa Tributária", tipos: ["Simples Nacional / DAS", "ISS", "Outros impostos"] },
+  { nome: "Despesa Tributária", tipos: ["Simples Nacional / DAS", "DAS MEI", "IRPJ (Imposto de Renda Pessoa Jurídica)", "CSLL", "ISS (se não estiver no faturamento)", "ICMS (quando não tratado como custo)", "PIS", "COFINS", "Taxas municipais / estaduais", "Alvarás e licenças", "Outros impostos"] },
   { nome: "Investimento (CAPEX)", tipos: ["Compra de máquinas/equipamentos", "Reforma / estrutura", "Móveis e utensílios", "Veículos", "Tecnologia (hardware)", "Expansão de unidade"] },
   { nome: "Depreciação", tipos: ["Depreciação de máquinas", "Depreciação de equipamentos", "Depreciação de veículos", "Depreciação de móveis", "Depreciação de instalações"] },
   { nome: "Provisões", tipos: ["Provisão de 13º salário", "Provisão de férias", "Provisão de encargos trabalhistas", "Provisão de impostos", "Provisão para inadimplência", "Provisão para contingências (processos, etc.)"] },
@@ -51,10 +79,57 @@ export const CATEGORIAS_SAIDA: { nome: string; tipos: string[] }[] = [
 ];
 
 export interface ContaBancaria {
+  id: string;
   nome: string;
   tipo: string;
   saldoInicial: number;
 }
+
+export const TIPOS_CONTA = ["Conta corrente", "Conta digital", "Dinheiro em espécie (caixa)", "Maquininha", "Poupança / aplicação"] as const;
+
+/** Configurações editáveis por loja (guardadas no servidor). */
+export interface ConfigFinanceira {
+  /** Meta de faturamento do mês. 0 = sem meta cadastrada. */
+  metaMensal: number;
+  caixaMinimo: number;
+  margemSeguranca: number;
+  /** Taxa da maquininha (fração: 0.029 = 2,9%) por forma de pagamento. */
+  taxaDebito: number;
+  taxaCredito: number;
+  taxaPix: number;
+  /** % de comissão usado para quem não tem % próprio (40 = 40%). */
+  comissaoPadrao: number;
+  /** % de comissão por profissional (nome → 0..100). */
+  comissaoPct: Record<string, number>;
+  /** Comissões marcadas como pagas: chave → data ISO do pagamento. */
+  comissaoPaga: Record<string, string>;
+}
+
+export const CONFIG_PADRAO: ConfigFinanceira = {
+  metaMensal: 0,
+  caixaMinimo: CAIXA_MINIMO,
+  margemSeguranca: MARGEM_SEGURANCA,
+  taxaDebito: TAXA_CARTAO["Cartão Débito"],
+  taxaCredito: TAXA_CARTAO["Cartão Crédito"],
+  taxaPix: 0,
+  comissaoPadrao: 40,
+  comissaoPct: {},
+  comissaoPaga: {},
+};
+
+/** Taxa em R$ da maquininha para uma venda, pela forma de pagamento. */
+export function taxaPorForma(forma: string, valor: number, c: Pick<ConfigFinanceira, "taxaDebito" | "taxaCredito" | "taxaPix">): number {
+  const f = normalizarForma(forma);
+  const rate = f === "Cartão Débito" ? c.taxaDebito : f === "Cartão Crédito" ? c.taxaCredito : f === "Pix" ? c.taxaPix : 0;
+  return Math.round(valor * (rate || 0) * 100) / 100;
+}
+
+/** % de comissão de um profissional (configurado ou o padrão da loja). */
+export const pctComissao = (c: Pick<ConfigFinanceira, "comissaoPct" | "comissaoPadrao">, profissional: string) =>
+  c.comissaoPct[profissional] ?? c.comissaoPadrao;
+
+export const caixaSeguro = (c: Pick<ConfigFinanceira, "caixaMinimo" | "margemSeguranca">) =>
+  c.caixaMinimo * (1 + c.margemSeguranca);
 
 export interface Entrada {
   id: string;
@@ -299,146 +374,4 @@ export function somarPor<T>(itens: T[], chave: (i: T) => string, valor: (i: T) =
   const mapa = new Map<string, number>();
   for (const i of itens) mapa.set(chave(i), (mapa.get(chave(i)) || 0) + valor(i));
   return [...mapa.entries()].map(([nome, total]) => ({ nome, total })).sort((a, b) => b.total - a.total);
-}
-
-// ---------------------------------------------------------------------------
-// DRE — Demonstração do Resultado
-// ---------------------------------------------------------------------------
-
-/**
- * Onde cada categoria entra no DRE. Fora do DRE propriamente dito (CAPEX,
- * Retirada, Depreciação, Provisões) são tratadas à parte, como "abaixo da
- * linha", e não entram no Resultado Líquido do período.
- */
-export const DRE_BUCKET: Record<string, "custo" | "despesa_fixa" | "despesa_variavel" | "despesa_admin" | "despesa_comercial" | "despesa_financeira" | "despesa_tributaria" | "capex" | "retirada" | "depreciacao" | "provisoes"> = {
-  "Custo Operacional": "custo",
-  "Despesa Fixa": "despesa_fixa",
-  "Despesa Variável": "despesa_variavel",
-  "Despesa Administrativa": "despesa_admin",
-  "Despesa Comercial": "despesa_comercial",
-  "Despesa Financeira": "despesa_financeira",
-  "Despesa Tributária": "despesa_tributaria",
-  "Investimento (CAPEX)": "capex",
-  "Retirada": "retirada",
-  "Depreciação": "depreciacao",
-  "Provisões": "provisoes",
-};
-
-export interface LinhaDRE {
-  rotulo: string;
-  valor: number; // positivo para entradas/resultados, negativo para saídas
-  /** Despesas e deduções mostradas como "(−)"; totais são "(=)"; receita bruta é "(+)". */
-  sinal: "mais" | "menos" | "igual";
-  /** Linhas destacadas são os totais (Receita Líquida, Lucro Bruto, EBITDA, Resultado Líquido). */
-  destaque?: boolean;
-  /** Linha é uma categoria detalhada (mostrar % e abrir drilldown). */
-  categoria?: string;
-  /** Quebra em tipos específicos (ex.: Aluguel, Internet). */
-  itens?: { nome: string; total: number }[];
-}
-
-export interface Dre {
-  receitaBruta: number;
-  taxas: number;
-  receitaLiquida: number;
-  custos: number;
-  lucroBruto: number;
-  despesasOperacionais: number; // fixa + variavel + admin + comercial
-  ebitda: number;
-  despesasFinanceiras: number;
-  despesasTributarias: number;
-  resultadoLiquido: number;
-  // Abaixo da linha — não reduzem o Resultado, mas drenam caixa
-  capex: number;
-  retiradas: number;
-  depreciacao: number;
-  provisoes: number;
-  // Margens em % sobre a Receita Líquida (0 quando receita é 0).
-  margemBruta: number;
-  margemOperacional: number;
-  margemLiquida: number;
-  linhas: LinhaDRE[];
-}
-
-type Bucket = (typeof DRE_BUCKET)[string];
-
-/**
- * DRE do período (inclusivo): usa entradas pelo seu valor COBRADO (bruto) e
- * desconta as taxas de cartão no bloco "Deduções da receita". Saídas entram
- * pelo valor pago (valor da conta + juros).
- */
-export function calcDRE(
-  lancamentos: Lancamento[],
-  inicioIso: string,
-  fimIso: string
-): Dre {
-  const entradas = lancamentos.filter(
-    (l): l is Entrada => l.tipo === "entrada" && l.data >= inicioIso && l.data <= fimIso
-  );
-  const saidas = lancamentos.filter(
-    (l): l is Saida => l.tipo === "saida" && l.dataPagamento >= inicioIso && l.dataPagamento <= fimIso
-  );
-
-  const receitaBruta = entradas.reduce((s, e) => s + e.valorCobranca, 0);
-  const taxas = entradas.reduce((s, e) => s + e.taxa, 0);
-  const receitaLiquida = receitaBruta - taxas;
-
-  const soma = (bucket: Bucket) =>
-    saidas.filter((s) => DRE_BUCKET[s.categoria] === bucket).reduce((acc, s) => acc + valorPago(s), 0);
-  const itensPor = (bucket: Bucket) =>
-    somarPor(
-      saidas.filter((s) => DRE_BUCKET[s.categoria] === bucket),
-      (s) => s.tipoSaida,
-      valorPago
-    ).filter((i) => i.total > 0);
-
-  const custos = soma("custo");
-  const despesaFixa = soma("despesa_fixa");
-  const despesaVariavel = soma("despesa_variavel");
-  const despesaAdmin = soma("despesa_admin");
-  const despesaComercial = soma("despesa_comercial");
-  const despesasFinanceiras = soma("despesa_financeira");
-  const despesasTributarias = soma("despesa_tributaria");
-  const capex = soma("capex");
-  const retiradas = soma("retirada");
-  const depreciacao = soma("depreciacao");
-  const provisoes = soma("provisoes");
-
-  const despesasOperacionais = despesaFixa + despesaVariavel + despesaAdmin + despesaComercial;
-  const lucroBruto = receitaLiquida - custos;
-  const ebitda = lucroBruto - despesasOperacionais;
-  const resultadoLiquido = ebitda - despesasFinanceiras - despesasTributarias;
-
-  // Entradas por categoria para detalhar a Receita Bruta
-  const itensReceita = somarPor(entradas, (e) => e.categoria, (e) => e.valorCobranca).filter(
-    (i) => i.total > 0
-  );
-
-  const linhas: LinhaDRE[] = [
-    { rotulo: "Receita Bruta", valor: receitaBruta, sinal: "mais", destaque: true, categoria: "receita", itens: itensReceita },
-    { rotulo: "(−) Deduções da receita (taxas de cartão)", valor: -taxas, sinal: "menos" },
-    { rotulo: "(=) Receita Líquida", valor: receitaLiquida, sinal: "igual", destaque: true },
-    { rotulo: "(−) Custos Operacionais", valor: -custos, sinal: "menos", categoria: "Custo Operacional", itens: itensPor("custo") },
-    { rotulo: "(=) Lucro Bruto", valor: lucroBruto, sinal: "igual", destaque: true },
-    { rotulo: "(−) Despesas Fixas", valor: -despesaFixa, sinal: "menos", categoria: "Despesa Fixa", itens: itensPor("despesa_fixa") },
-    { rotulo: "(−) Despesas Variáveis", valor: -despesaVariavel, sinal: "menos", categoria: "Despesa Variável", itens: itensPor("despesa_variavel") },
-    { rotulo: "(−) Despesas Administrativas", valor: -despesaAdmin, sinal: "menos", categoria: "Despesa Administrativa", itens: itensPor("despesa_admin") },
-    { rotulo: "(−) Despesas Comerciais", valor: -despesaComercial, sinal: "menos", categoria: "Despesa Comercial", itens: itensPor("despesa_comercial") },
-    { rotulo: "(=) Resultado Operacional (EBITDA)", valor: ebitda, sinal: "igual", destaque: true },
-    { rotulo: "(−) Despesas Financeiras", valor: -despesasFinanceiras, sinal: "menos", categoria: "Despesa Financeira", itens: itensPor("despesa_financeira") },
-    { rotulo: "(−) Despesas Tributárias", valor: -despesasTributarias, sinal: "menos", categoria: "Despesa Tributária", itens: itensPor("despesa_tributaria") },
-    { rotulo: "(=) Resultado Líquido", valor: resultadoLiquido, sinal: "igual", destaque: true },
-  ];
-
-  const margem = (n: number) => (receitaLiquida > 0 ? (n / receitaLiquida) * 100 : 0);
-
-  return {
-    receitaBruta, taxas, receitaLiquida, custos, lucroBruto,
-    despesasOperacionais, ebitda, despesasFinanceiras, despesasTributarias, resultadoLiquido,
-    capex, retiradas, depreciacao, provisoes,
-    margemBruta: margem(lucroBruto),
-    margemOperacional: margem(ebitda),
-    margemLiquida: margem(resultadoLiquido),
-    linhas,
-  };
 }

@@ -35,6 +35,31 @@ import { useOcultarValores } from "@/lib/ocultar";
 import { useEstoque } from "@/hooks/useEstoque";
 import type { ProdutoEstoque } from "@/app/api/estoque/route";
 
+interface TooltipProps {
+  active?: boolean;
+  payload?: { name?: string; value?: number; payload?: { name?: string } }[];
+}
+
+function DonutTooltip({ active, payload }: TooltipProps) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div style={TOOLTIP_STYLE as React.CSSProperties}>
+      <p className="font-medium mb-1">{payload[0].name}</p>
+      <p>{payload[0].value} produtos</p>
+    </div>
+  );
+}
+
+function BarTooltip({ active, payload }: TooltipProps) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div style={TOOLTIP_STYLE as React.CSSProperties}>
+      <p className="font-medium mb-1">{payload[0].payload?.name}</p>
+      <p>{formatBRL(payload[0].value ?? 0)}</p>
+    </div>
+  );
+}
+
 export default function EstoquePage() {
   const ocultarKey = useOcultarValores() ? "oculto" : "visivel"; // re-renderiza a página e força os gráficos a recalcular quando o olho muda
   const { data, loading, error, refresh } = useEstoque();
@@ -44,7 +69,7 @@ export default function EstoquePage() {
   } | null>(null);
   const [busca, setBusca] = useState("");
 
-  const produtos = data?.produtos || [];
+  const produtos = useMemo(() => data?.produtos ?? [], [data]);
 
   // --- KPIs ---
   const totalProdutos = produtos.length;
@@ -106,7 +131,7 @@ export default function EstoquePage() {
       content: (
         <div className="space-y-3">
           <div className="flex justify-between py-2 border-b border-card-border/50">
-            <span className="text-sm text-muted">Codigo</span>
+            <span className="text-sm text-muted">Código</span>
             <span className="text-sm">{p.codigo}</span>
           </div>
           <div className="flex justify-between py-2 border-b border-card-border/50">
@@ -128,22 +153,22 @@ export default function EstoquePage() {
             </span>
           </div>
           <div className="flex justify-between py-2 border-b border-card-border/50">
-            <span className="text-sm text-muted">Qtd Minima</span>
+            <span className="text-sm text-muted">Qtd. mínima</span>
             <span className="text-sm">{p.qtdMinima} {p.unidade}</span>
           </div>
           {abaixo && (
             <div className="bg-danger/10 border border-danger/30 rounded-lg px-3 py-2 text-xs text-danger">
-              Produto abaixo do estoque minimo!
+              Produto abaixo do estoque mínimo!
             </div>
           )}
           <div className="flex justify-between py-2 border-b border-card-border/50">
-            <span className="text-sm text-muted">Preco Venda</span>
+            <span className="text-sm text-muted">Preço de venda</span>
             <span className="text-sm font-medium text-success">
               {formatBRL(p.valor)}
             </span>
           </div>
           <div className="flex justify-between py-2 border-b border-card-border/50">
-            <span className="text-sm text-muted">Preco Compra</span>
+            <span className="text-sm text-muted">Preço de compra</span>
             <span className="text-sm">{formatBRL(p.valorCompra)}</span>
           </div>
           <div className="flex justify-between py-2 border-b border-card-border/50">
@@ -151,7 +176,7 @@ export default function EstoquePage() {
             <span className="text-sm">{formatBRL(p.valorProfissional)}</span>
           </div>
           <div className="flex justify-between py-2 border-b border-card-border/50">
-            <span className="text-sm text-muted">Comissao</span>
+            <span className="text-sm text-muted">Comissão</span>
             <span className="text-sm">{p.comissao || "-"}</span>
           </div>
           <div className="flex justify-between py-2">
@@ -165,27 +190,6 @@ export default function EstoquePage() {
     });
   }
 
-  // --- Custom tooltips ---
-  const DonutTooltip = ({ active, payload }: any) => {
-    if (!active || !payload?.length) return null;
-    return (
-      <div style={TOOLTIP_STYLE as React.CSSProperties}>
-        <p className="font-medium mb-1">{payload[0].name}</p>
-        <p>{payload[0].value} produtos</p>
-      </div>
-    );
-  };
-
-  const BarTooltip = ({ active, payload }: any) => {
-    if (!active || !payload?.length) return null;
-    return (
-      <div style={TOOLTIP_STYLE as React.CSSProperties}>
-        <p className="font-medium mb-1">{payload[0].payload.name}</p>
-        <p>{formatBRL(payload[0].value)}</p>
-      </div>
-    );
-  };
-
   return (
     <>
       <Header
@@ -196,11 +200,11 @@ export default function EstoquePage() {
       <main className="flex-1 p-6 space-y-6 overflow-auto">
         {error && (
           <div className="bg-danger/10 border border-danger/30 rounded-xl p-4 text-sm">
-            {error}. Va em{" "}
+            {error}. Vá em{" "}
             <a href="/configuracoes" className="text-accent underline">
-              Configuracoes
+              Configurações
             </a>{" "}
-            para configurar a sessao.
+            para configurar a sessão.
           </div>
         )}
 
@@ -219,7 +223,7 @@ export default function EstoquePage() {
             color="success"
           />
           <MetricCard
-            title="Abaixo do Minimo"
+            title="Abaixo do mínimo"
             value={produtosAbaixoMinimo.length}
             icon={AlertTriangle}
             color={produtosAbaixoMinimo.length > 0 ? "danger" : "success"}
@@ -329,7 +333,7 @@ export default function EstoquePage() {
           <div className="bg-danger/10 border border-danger/30 rounded-xl p-5">
             <h3 className="font-semibold mb-3 flex items-center gap-2 text-danger">
               <AlertTriangle size={18} />
-              Produtos Abaixo do Estoque Minimo ({produtosAbaixoMinimo.length})
+              Produtos Abaixo do Estoque Mínimo ({produtosAbaixoMinimo.length})
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {produtosAbaixoMinimo.map((p) => (
@@ -344,7 +348,7 @@ export default function EstoquePage() {
                       Estoque: {p.saldo} {p.unidade}
                     </span>
                     <span className="text-muted">
-                      Min: {p.qtdMinima} {p.unidade}
+                      Mín: {p.qtdMinima} {p.unidade}
                     </span>
                   </div>
                 </div>
@@ -382,9 +386,9 @@ export default function EstoquePage() {
                   <th className="text-left px-4 py-2 font-medium">Categoria</th>
                   <th className="text-left px-4 py-2 font-medium">Marca</th>
                   <th className="text-right px-4 py-2 font-medium">Estoque</th>
-                  <th className="text-right px-4 py-2 font-medium">Minimo</th>
+                  <th className="text-right px-4 py-2 font-medium">Mínimo</th>
                   <th className="text-right px-4 py-2 font-medium">
-                    Preco Venda
+                    Preço de venda
                   </th>
                   <th className="text-right px-4 py-2 font-medium">
                     Valor Profissional

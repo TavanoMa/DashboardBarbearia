@@ -41,10 +41,10 @@ export function useResumo(opts: UseResumoOptions = {}) {
       const res = await fetch(`/api/resumo?store=${store}`);
       if (!res.ok) {
         if (res.status === 401) {
-          setError("Sessao nao configurada");
+          setError("Sessão não configurada");
           return;
         }
-        throw new Error("Falha na requisicao");
+        throw new Error("Falha na requisição");
       }
       const json = await res.json();
       setData(json);
@@ -56,8 +56,10 @@ export function useResumo(opts: UseResumoOptions = {}) {
   }, [store]);
 
   useEffect(() => {
+    // Busca dados do AppBarber (sistema externo) quando período/loja mudam.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchData();
-  }, [store]);
+  }, [fetchData]);
 
   return { data, loading, error, refresh: () => fetchData() };
 }

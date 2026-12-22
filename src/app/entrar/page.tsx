@@ -1,11 +1,10 @@
 "use client";
 
 import { useState, useEffect, Suspense } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Lock } from "lucide-react";
 
 function Formulario() {
-  const router = useRouter();
   const params = useSearchParams();
   const destino = params.get("next") || "/";
   const [senha, setSenha] = useState("");

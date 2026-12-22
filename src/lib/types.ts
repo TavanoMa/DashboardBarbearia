@@ -185,6 +185,18 @@ export interface ComissaoProfissional {
   produtos: number;
 }
 
+/**
+ * Atendimento com status "Realizado" na agenda do AppBarber — base para a
+ * comissão, já que as lojas não usam o módulo de comissões do AppBarber.
+ */
+export interface AtendimentoRealizado {
+  data: string; // yyyy-mm-dd
+  profissional: string;
+  servico: string;
+  cliente: string;
+  valor: number;
+}
+
 // --- Fluxo de Caixa (Comanda) types ---
 
 export interface ComandaDetalhe {

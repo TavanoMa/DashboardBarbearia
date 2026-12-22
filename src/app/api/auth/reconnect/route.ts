@@ -76,7 +76,7 @@ export async function POST(request: NextRequest) {
         { status: 502 }
       );
     }
-    const ok = (await probeSession(r.phpSessionId)).status === "active";
+    const ok = (await probeSession(r.phpSessionId, existente.appblzId)).status === "active";
     if (!ok) {
       return NextResponse.json(
         { error: "O login passou mas a sessão nova não trouxe dados da loja." },
@@ -98,7 +98,7 @@ export async function POST(request: NextRequest) {
 
   // Loja única (sem lista de estabelecimentos): usa a sessão direto.
   if (disc.singleSession) {
-    const ok = (await probeSession(disc.singleSession.phpSessionId)).status === "active";
+    const ok = (await probeSession(disc.singleSession.phpSessionId, existente.appblzId)).status === "active";
     if (!ok) {
       return NextResponse.json(
         { error: "Sessão nova sem dados da loja." },
@@ -139,7 +139,7 @@ export async function POST(request: NextRequest) {
       { status: 502 }
     );
   }
-  const ok = (await probeSession(r.phpSessionId)).status === "active";
+  const ok = (await probeSession(r.phpSessionId, existente.appblzId)).status === "active";
   if (!ok) {
     return NextResponse.json(
       { error: "O login passou mas a sessão nova não trouxe dados da loja." },

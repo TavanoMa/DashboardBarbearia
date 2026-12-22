@@ -42,13 +42,11 @@ import {
 } from "@/components/charts/ChartColors";
 import { useOcultarValores } from "@/lib/ocultar";
 import { useStore } from "@/hooks/useStore";
-import {
-  calcularMetricas,
-  agruparPorServico,
-  agruparPorFormaPgto,
-} from "@/lib/parser";
+import { calcularMetricas, agruparPorServico } from "@/lib/parser";
+import { faturamentoComandas, ticketMedioComandas, qtdComandas, formasDasComandas, ROTULO_AGENDA } from "@/lib/formato";
 import type {
   Agendamento,
+  ComandaDetalhe,
   FinanceiroResumo,
   FormaPagamentoResumo,
 } from "@/lib/types";
@@ -60,6 +58,7 @@ import type {
 interface FinanceiroPayload {
   resumo: FinanceiroResumo;
   formasPagamento: FormaPagamentoResumo[];
+  comandas: ComandaDetalhe[];
 }
 
 function useDadosDoDia(dia: string, store: string | undefined) {
@@ -96,6 +95,8 @@ function useDadosDoDia(dia: string, store: string | undefined) {
   }, [dia, store]);
 
   useEffect(() => {
+    // Busca dados do AppBarber (sistema externo) quando período/loja mudam.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchData();
   }, [fetchData]);
 
@@ -264,28 +265,15 @@ export default function DiaPage() {
   const prof = useMemo(() => buildProf(agendamentos), [agendamentos]);
   const statusData = useMemo(() => buildStatus(agendamentos), [agendamentos]);
   const servicoData = useMemo(() => agruparPorServico(agendamentos), [agendamentos]);
-  const formasAg = useMemo(() => agruparPorFormaPgto(agendamentos), [agendamentos]);
 
-  // Faturamento bruto: prefere o financeiro (bate com o AppBarber), senão soma dos realizados
-  const faturamentoBruto = useMemo(() => {
-    if (financeiro?.formasPagamento && financeiro.formasPagamento.length > 0) {
-      return financeiro.formasPagamento.reduce((s, f) => s + f.totalBruto, 0);
-    }
-    return financeiro?.resumo?.totalBruto || metricas.faturamentoRealizado;
-  }, [financeiro, metricas.faturamentoRealizado]);
+  // Faturamento e ticket vêm das comandas (regra única em src/lib/formato.ts).
+  const faturamentoBruto = faturamentoComandas(financeiro);
+  const ticketMedio = ticketMedioComandas(financeiro);
+  const nComandas = qtdComandas(financeiro?.comandas);
 
   const totalStatus = statusData.reduce((s, d) => s + d.value, 0);
 
-  const pgtoDonut = useMemo(() => {
-    if (financeiro?.formasPagamento && financeiro.formasPagamento.length > 0) {
-      return financeiro.formasPagamento.map((f) => ({
-        forma: f.tipoPagamento,
-        total: f.totalBruto,
-        qty: 1,
-      }));
-    }
-    return formasAg.map((f) => ({ forma: f.forma, total: f.total, qty: f.qty }));
-  }, [financeiro, formasAg]);
+  const pgtoDonut = useMemo(() => formasDasComandas(financeiro), [financeiro]);
 
   const pgtoTotal = pgtoDonut.reduce((s, d) => s + d.total, 0);
   const topBarbeiro = prof[0] || null;
@@ -364,11 +352,12 @@ export default function DiaPage() {
             <DollarSign size={28} className="text-success" />
           </div>
           <div className="flex-1">
-            <p className="text-muted text-sm">Faturamento do dia</p>
+            <p className="text-muted text-sm">Faturamento do dia (comandas: serviços + produtos)</p>
             <p className="text-5xl font-bold mt-1 tracking-tight">{formatBRL(faturamentoBruto)}</p>
             <p className="text-muted text-sm mt-2">
               Ticket médio:{" "}
-              <span className="text-foreground font-semibold">{formatBRL(metricas.ticketMedio)}</span>
+              <span className="text-foreground font-semibold">{formatBRL(ticketMedio)}</span>
+              <span className="ml-1">({nComandas} comandas)</span>
               {topBarbeiro && (
                 <span className="ml-4">
                   Barbeiro do dia:{" "}
@@ -407,7 +396,7 @@ export default function DiaPage() {
             <MetricCard
               title="Realizados"
               value={metricas.realizados}
-              subtitle={`${formatBRL(metricas.faturamentoRealizado)} faturado`}
+              subtitle={`${formatBRL(metricas.faturamentoRealizado)} em serviços (agenda)`}
               icon={CheckCircle}
               color="success"
             />
@@ -460,7 +449,7 @@ export default function DiaPage() {
           <div className="lg:col-span-2 bg-card-bg border border-card-border rounded-xl p-5">
             <h3 className="font-semibold mb-4 flex items-center gap-2">
               <Clock size={18} className="text-accent" />
-              Faturamento por horário
+              {ROTULO_AGENDA} por horário
             </h3>
             {hourly.length > 0 ? (
               <ResponsiveContainer key={ocultarKey} width="100%" height={280}>
@@ -470,7 +459,7 @@ export default function DiaPage() {
                   <YAxis tick={{ ...AXIS_STYLE }} tickLine={false} axisLine={false} tickFormatter={formatBRLShort} />
                   <Tooltip
                     contentStyle={TOOLTIP_STYLE}
-                    formatter={(value) => [formatBRL(Number(value)), "Faturamento"]}
+                    formatter={(value) => [formatBRL(Number(value)), "Serviços (agenda)"]}
                   />
                   <Line
                     type="monotone"

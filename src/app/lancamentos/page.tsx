@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Trash2, Wallet } from "lucide-react";
+import Link from "next/link";
+import { ArrowDown, ArrowUp, Trash2, TriangleAlert, Wallet } from "lucide-react";
 import Header from "@/components/Header";
 import ModoBarbeiroToggle from "@/components/ModoBarbeiroToggle";
 import MesSelect from "@/components/financeiro/MesSelect";
@@ -15,10 +16,9 @@ import {
   CATEGORIAS_SAIDA,
   FORMAS_PAGAMENTO,
   IMPACTOS,
-  META_MENSAL,
   RESPONSAVEIS,
-  TAXA_CARTAO,
-  taxaCartao,
+  normalizarForma,
+  taxaPorForma,
   brl,
   ddmm,
   diaSemana,
@@ -44,7 +44,7 @@ const thCls = "px-3 py-3 text-[11px] font-semibold uppercase tracking-wide text-
 const tdCls = "px-3 py-2.5 whitespace-nowrap";
 
 export default function LancamentosPage() {
-  const { pronto, hoje, dados, adicionar, remover, t, op, cifra, cifraNum } = useFinanceiroLocal();
+  const { pronto, hoje, dados, adicionar, remover, t, op, cifra, cifraNum, config, erroDados } = useFinanceiroLocal();
   const hojeIso = isoDate(hoje);
   const inicioMesAtual = isoDate(new Date(hoje.getFullYear(), hoje.getMonth(), 1));
   const contasNomes = dados.contasBancarias.map((c) => c.nome);
@@ -89,22 +89,29 @@ export default function LancamentosPage() {
     }, 50);
   }
 
-  const formaTemTaxaAuto = TAXA_CARTAO[ent.forma] !== undefined;
+  // Taxa automática quando a loja tem % configurado para a forma (débito, crédito, pix).
+  const temTaxaAuto = (forma: string) => {
+    const f = normalizarForma(forma);
+    const rate = f === "Cartão Débito" ? config.taxaDebito : f === "Cartão Crédito" ? config.taxaCredito : f === "Pix" ? config.taxaPix : 0;
+    return rate > 0;
+  };
+  const formaTemTaxaAuto = temTaxaAuto(ent.forma);
 
-  // Na entrada, cartão débito/crédito calcula a taxa sozinho a partir do valor cobrado.
   function fmtTaxa(forma: string, valor: string): string {
-    const t = taxaCartao(forma, lerValor(valor));
-    return t === null ? "0,00" : t.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return taxaPorForma(forma, lerValor(valor), config).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
   function mudarValorEnt(valor: string) {
-    setEnt((s) => ({ ...s, valor, taxa: TAXA_CARTAO[s.forma] !== undefined ? fmtTaxa(s.forma, valor) : s.taxa }));
+    setEnt((s) => ({ ...s, valor, taxa: temTaxaAuto(s.forma) ? fmtTaxa(s.forma, valor) : s.taxa }));
   }
   function mudarFormaEnt(forma: string) {
-    setEnt((s) => ({ ...s, forma, conta: "", taxa: TAXA_CARTAO[forma] !== undefined ? fmtTaxa(forma, s.valor) : "0,00" }));
+    setEnt((s) => ({ ...s, forma, taxa: temTaxaAuto(forma) ? fmtTaxa(forma, s.valor) : "0,00" }));
   }
 
-  const contaEnt = ent.conta || (ent.forma === "Cartões" ? "Maquininha" : ent.forma === "Dinheiro" ? "Dinheiro em espécie" : "Nubank PJ");
-  const contaSai = sai.conta || (sai.forma === "Dinheiro" ? "Dinheiro em espécie" : "Nubank PJ");
+  // Contas cadastradas em /contas. Sem cadastro, o lançamento fica sem conta.
+  const opcoesConta = contasNomes.length ? contasNomes : [""];
+  const nomeConta = (v: string) => v || "Nenhuma conta cadastrada";
+  const contaEnt = contasNomes.includes(ent.conta) ? ent.conta : contasNomes[0] ?? "";
+  const contaSai = contasNomes.includes(sai.conta) ? sai.conta : contasNomes[0] ?? "";
   const tiposSaida = CATEGORIAS_SAIDA.find((c) => c.nome === sai.categoria)?.tipos ?? [];
 
   const mes = useMemo(() => {
@@ -199,8 +206,9 @@ export default function LancamentosPage() {
   const ehEntrada = tipo === "entrada";
   const qtdSai = Math.max(1, parseInt(sai.quantidade, 10) || 1);
   const pagoUnitSai = lerValor(sai.valor) + lerValor(sai.juros);
-  const faltaMeta = Math.max(0, META_MENSAL - mes.fat);
-  const pctMeta = Math.round((mes.fat / META_MENSAL) * 100);
+  const meta = config.metaMensal;
+  const faltaMeta = Math.max(0, meta - mes.fat);
+  const pctMeta = meta > 0 ? Math.round((mes.fat / meta) * 100) : 0;
   const total = ehEntrada ? mes.entradas.length : mes.saidas.length;
 
   return (
@@ -208,6 +216,13 @@ export default function LancamentosPage() {
       {header}
       <main className="flex-1 p-4 sm:p-6 space-y-5 overflow-auto">
         <ModoEntradasSelect />
+
+        {erroDados && (
+          <div role="alert" className="flex gap-2 items-start rounded-xl border border-danger/50 bg-danger/10 px-4 py-3 text-sm">
+            <TriangleAlert size={18} className="text-danger shrink-0 mt-0.5" />
+            <span>{erroDados}</span>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex gap-1.5 p-1 rounded-xl bg-card-bg border border-card-border w-full sm:w-fit" role="tablist">
@@ -232,7 +247,15 @@ export default function LancamentosPage() {
             <Card label={t("l_fat")} valor={cifra(mes.fat)} sub={t("l_fat_sub")} />
             <Card label={t("l_taxas")} valor={cifra(mes.taxas)} sub={t("l_taxas_sub")} tom="neg" />
             <Card label={t("l_liq")} valor={cifra(mes.fat - mes.taxas)} sub={t("l_liq_sub")} tom="pos" />
-            <Card label={t("l_meta")} valor={cifra(META_MENSAL)} sub={`${t("l_faltam")} ${cifra(faltaMeta)} · ${pctMeta}% ${t("l_atingido")}`} />
+            {meta > 0 ? (
+              <Card label={t("l_meta")} valor={cifra(meta)} sub={`${t("l_faltam")} ${cifra(faltaMeta)} · ${pctMeta}% ${t("l_atingido")}`} />
+            ) : (
+              <div className="bg-card-bg border border-card-border rounded-xl p-4 min-w-0 text-center">
+                <p className="text-xs text-muted">{t("l_meta")}</p>
+                <p className="font-mono text-lg sm:text-xl tabular-nums mt-1 text-muted">Sem meta</p>
+                <Link href="/contas?aba=metas" className="text-xs text-accent hover:underline mt-1 inline-block">Cadastrar meta</Link>
+              </div>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -290,7 +313,7 @@ export default function LancamentosPage() {
                     <Select id="e-forma" value={ent.forma} onChange={mudarFormaEnt} opcoes={FORMAS_PAGAMENTO} op={op} />
                   </Campo>
                   <Campo id="e-conta" label={t("f_conta")}>
-                    <Select id="e-conta" value={contaEnt} onChange={(v) => setEnt({ ...ent, conta: v })} opcoes={contasNomes} op={(v) => v} />
+                    <Select id="e-conta" value={contaEnt} onChange={(v) => setEnt({ ...ent, conta: v })} opcoes={opcoesConta} op={nomeConta} />
                   </Campo>
                 </Linha>
                 <Campo id="e-canal" label={t("f_canal")}>
@@ -337,7 +360,7 @@ export default function LancamentosPage() {
                     <Select id="s-forma" value={sai.forma} onChange={(v) => setSai({ ...sai, forma: v, conta: "" })} opcoes={FORMAS_PAGAMENTO} op={op} />
                   </Campo>
                   <Campo id="s-conta" label={t("f_conta_out")}>
-                    <Select id="s-conta" value={contaSai} onChange={(v) => setSai({ ...sai, conta: v })} opcoes={contasNomes} op={(v) => v} />
+                    <Select id="s-conta" value={contaSai} onChange={(v) => setSai({ ...sai, conta: v })} opcoes={opcoesConta} op={nomeConta} />
                   </Campo>
                 </Linha>
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-muted pt-1">{t("f_analise")}</p>
@@ -393,7 +416,7 @@ export default function LancamentosPage() {
                   </thead>
                   <tbody>
                     {(verTodos ? mes.entradas : mes.entradas.slice(0, LIMITE_LISTA)).map((l) => (
-                      <tr key={l.id} className={`border-b border-card-border/60 last:border-0 ${l.exemplo ? "hover:bg-foreground/[0.03]" : "bg-accent/10"}`}>
+                      <tr key={l.id} className={`border-b border-card-border/60 last:border-0 ${ehAutomatica(l.id) ? "hover:bg-foreground/[0.03]" : "bg-accent/10"}`}>
                         <td className={`${tdCls} text-xs text-muted`}>{ddmm(l.data)} {diaSemana(l.data)}</td>
                         <td className={`${tdCls} text-muted`}>{op(l.categoria)}</td>
                         <td className={tdCls}>{l.item}</td>
@@ -429,7 +452,7 @@ export default function LancamentosPage() {
                   </thead>
                   <tbody>
                     {(verTodos ? mes.saidas : mes.saidas.slice(0, LIMITE_LISTA)).map((l) => (
-                      <tr key={l.id} className={`border-b border-card-border/60 last:border-0 ${l.exemplo ? "hover:bg-foreground/[0.03]" : "bg-accent/10"}`}>
+                      <tr key={l.id} className={`border-b border-card-border/60 last:border-0 ${ehSaidaAutomatica(l.id) ? "hover:bg-foreground/[0.03]" : "bg-accent/10"}`}>
                         <td className={`${tdCls} text-xs text-muted`}>{ddmm(l.dataVencimento)}</td>
                         <td className={`${tdCls} text-xs ${l.dataPagamento > l.dataVencimento ? "text-danger" : "text-muted"}`}>{ddmm(l.dataPagamento)}</td>
                         <td className={`${tdCls} max-w-[200px] truncate`}>{l.descricao}</td>

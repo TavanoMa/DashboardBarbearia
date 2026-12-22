@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getKeepAliveLog, getActiveSessions } from "@/lib/appbarber-auth";
+import { getKeepAliveLog, getActiveSessions, getSyncLog, mascarar } from "@/lib/appbarber-auth";
 
 /**
  * GET /api/diagnostics
@@ -11,6 +11,7 @@ export async function GET() {
   try {
     const log = await getKeepAliveLog();
     const sessions = await getActiveSessions();
+    const syncs = await getSyncLog();
 
     // Find status transitions
     const transitions = log
@@ -29,10 +30,13 @@ export async function GET() {
     const sessionDebug = sessions.map((s) => ({
       id: s.id,
       name: s.name,
-      phpSessionId: s.phpSessionId
-        ? `${s.phpSessionId.slice(0, 6)}...${s.phpSessionId.slice(-4)} (len=${s.phpSessionId.length})`
-        : "(empty)",
-      appblzId: s.appblzId || "(empty)",
+      phpSessionId: mascarar(s.phpSessionId),
+      appblzId: mascarar(s.appblzId),
+      status: s.lastStatus ?? null,
+      reason: s.lastReason ?? null,
+      statusSince: s.statusSince ? new Date(s.statusSince).toISOString() : null,
+      ultimaRenovacaoAuto:
+        [...syncs].reverse().find((e) => e.storeId === s.id && e.motivo === "autoRefresh")?.timestamp ?? null,
       lastVerified: s.lastVerified
         ? new Date(s.lastVerified).toISOString()
         : "(never)",
@@ -51,6 +55,8 @@ export async function GET() {
       sessions: sessionDebug,
       transitions,
       recentHistory: log.slice(-20),
+      // Sincronizações vindas da extensão (manual, autoRefresh de 45 min, troca de cookie).
+      syncs: syncs.slice(-50),
     });
   } catch (err) {
     console.error("Diagnostics error:", err);

@@ -23,6 +23,11 @@ export function useAgendamentos(opts: UseAgendamentosOptions = {}) {
   const [sessionActive, setSessionActive] = useState(false);
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Lido por fetchData sem virar dependência (evita refazer a busca só porque a sessão ficou ativa).
+  const sessionRef = useRef(false);
+  useEffect(() => {
+    sessionRef.current = sessionActive;
+  }, [sessionActive]);
 
   const fetchData = useCallback(async () => {
     if (!store) return;
@@ -36,7 +41,7 @@ export function useAgendamentos(opts: UseAgendamentosOptions = {}) {
       if (!res.ok) throw new Error("Falha na requisição");
       const data: Agendamento[] = await res.json();
 
-      if (data.length > 0 || sessionActive) {
+      if (data.length > 0 || sessionRef.current) {
         setTodos(data);
         setSessionActive(true);
         setLastUpdate(new Date());
@@ -55,11 +60,13 @@ export function useAgendamentos(opts: UseAgendamentosOptions = {}) {
     } finally {
       setLoading(false);
     }
-  }, [dataIni, dataFim, store, sessionActive]);
+  }, [dataIni, dataFim, store]);
 
   useEffect(() => {
+    // Busca dados do AppBarber (sistema externo) quando período/loja mudam.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchData();
-  }, [dataIni, dataFim, store]);
+  }, [fetchData]);
 
   useEffect(() => {
     if (intervalRef.current) clearInterval(intervalRef.current);

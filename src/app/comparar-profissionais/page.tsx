@@ -9,8 +9,6 @@ import {
   Scissors,
   MapPin,
   ArrowUpRight,
-  ArrowDownRight,
-  Minus,
   ChevronDown,
   Search,
   X,
@@ -352,35 +350,54 @@ export default function CompararProfissionaisPage() {
   const [selected1, setSelected1] = useState<ProfOption | null>(null);
   const [selected2, setSelected2] = useState<ProfOption | null>(null);
 
+  const carregarAgendamentos = useCallback(async () => {
+    return Promise.all(
+      stores.map(async (s) => {
+        const res = await fetch(
+          `/api/agendamentos?dataIni=${dataIni}&dataFim=${dataFim}&store=${s.id}`
+        );
+        if (!res.ok) return { storeId: s.id, storeName: s.name, agendamentos: [] as Agendamento[] };
+        const data: Agendamento[] = await res.json();
+        return {
+          storeId: s.id,
+          storeName: s.name,
+          agendamentos: data.filter((a) => a.servico !== "Bloqueado"),
+        };
+      })
+    );
+  }, [stores, dataIni, dataFim]);
+
   const fetchAll = useCallback(async () => {
     if (stores.length === 0) return;
     setLoading(true);
     try {
-      const results = await Promise.all(
-        stores.map(async (s) => {
-          const res = await fetch(
-            `/api/agendamentos?dataIni=${dataIni}&dataFim=${dataFim}&store=${s.id}`
-          );
-          if (!res.ok) return { storeId: s.id, storeName: s.name, agendamentos: [] as Agendamento[] };
-          const data: Agendamento[] = await res.json();
-          return {
-            storeId: s.id,
-            storeName: s.name,
-            agendamentos: data.filter((a) => a.servico !== "Bloqueado"),
-          };
-        })
-      );
-      setAllAgendamentos(results);
+      setAllAgendamentos(await carregarAgendamentos());
     } catch {
       // ignore
     } finally {
       setLoading(false);
     }
-  }, [stores, dataIni, dataFim]);
+  }, [stores.length, carregarAgendamentos]);
 
+  // setState só ocorre depois do await (nunca síncrono no efeito), evitando
+  // renders em cascata.
   useEffect(() => {
-    fetchAll();
-  }, [stores, dataIni, dataFim]);
+    if (stores.length === 0) return;
+    let cancelado = false;
+    (async () => {
+      try {
+        const results = await carregarAgendamentos();
+        if (!cancelado) setAllAgendamentos(results);
+      } catch {
+        // ignore
+      } finally {
+        if (!cancelado) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelado = true;
+    };
+  }, [stores.length, carregarAgendamentos]);
 
   // Build options list
   const profOptions: ProfOption[] = useMemo(() => {

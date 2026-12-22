@@ -30,6 +30,7 @@ import {
 } from "@/components/charts/ChartColors";
 import { useOcultarValores } from "@/lib/ocultar";
 import { useAgendamentos } from "@/hooks/useAgendamentos";
+import { VISITAS_RECORRENTE } from "@/lib/formato";
 import type { Agendamento } from "@/lib/types";
 
 interface ClienteResumo {
@@ -118,7 +119,8 @@ export default function ClientesPage() {
       ? clientes.reduce((s, c) => s + c.visitas, 0) / totalClientes
       : 0;
   const totalFaturamento = clientes.reduce((s, c) => s + c.totalGasto, 0);
-  const clientesRecorrentes = clientes.filter((c) => c.visitas >= 3).length;
+  // Critério único de recorrente (src/lib/formato.ts): 2+ visitas no período.
+  const clientesRecorrentes = clientes.filter((c) => c.visitas >= VISITAS_RECORRENTE).length;
 
   // ---- Chart data ----
 
@@ -151,8 +153,8 @@ export default function ClientesPage() {
 
   // Novos vs Recorrentes
   const novosVsRecorrentes = useMemo(() => {
-    const novos = clientes.filter((c) => c.visitas === 1).length;
-    const recorrentes = clientes.filter((c) => c.visitas >= 2).length;
+    const novos = clientes.filter((c) => c.visitas < VISITAS_RECORRENTE).length;
+    const recorrentes = clientes.filter((c) => c.visitas >= VISITAS_RECORRENTE).length;
     return [
       { label: "Novos", count: novos },
       { label: "Recorrentes", count: recorrentes },

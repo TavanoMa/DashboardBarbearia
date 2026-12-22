@@ -37,6 +37,9 @@ import {
 import { useOcultarValores } from "@/lib/ocultar";
 import { useFinanceiro } from "@/hooks/useFinanceiro";
 import { agruparTransacoesPorDia } from "@/lib/parser";
+import { faturamentoComandas, qtdComandas, ticketMedioComandas } from "@/lib/formato";
+import { taxaPorForma } from "@/lib/financeiro";
+import { useFinanceiroLocal } from "@/hooks/useFinanceiroLocal";
 
 function pgtoIcon(forma: string): string {
   const f = forma.toLowerCase();
@@ -48,9 +51,86 @@ function pgtoIcon(forma: string): string {
   return "💰";
 }
 
+// ---------------------------------------------------------------------------
+// Tooltips dos gráficos (fora do render: o recharts injeta active/payload/label)
+// ---------------------------------------------------------------------------
+
+interface TooltipItem {
+  value?: number | string;
+  name?: string | number;
+  color?: string;
+  payload?: { name?: string };
+}
+
+interface TooltipProps {
+  active?: boolean;
+  payload?: readonly TooltipItem[];
+  label?: string | number;
+}
+
+function DayBarTooltip({ active, payload, label }: TooltipProps) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div style={TOOLTIP_STYLE}>
+      <p className="font-medium mb-1">{label}</p>
+      <p>{formatBRL(Number(payload[0].value))}</p>
+    </div>
+  );
+}
+
+function FormaBarTooltip({ active, payload, total = 0 }: TooltipProps & { total?: number }) {
+  if (!active || !payload?.length) return null;
+  const valor = Number(payload[0].value);
+  return (
+    <div style={TOOLTIP_STYLE}>
+      <p className="font-medium mb-1">{payload[0].payload?.name}</p>
+      <p>{formatBRL(valor)}</p>
+      {total > 0 && (
+        <p className="text-xs mt-1" style={{ color: "#9ca3af" }}>
+          {((valor / total) * 100).toFixed(1)}%
+        </p>
+      )}
+    </div>
+  );
+}
+
+function MonthBarTooltip({ active, payload, label }: TooltipProps) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div style={TOOLTIP_STYLE}>
+      <p className="font-medium mb-1">{label}</p>
+      {payload.map((p, i) => (
+        <p key={i} style={{ color: p.color }}>
+          {p.name}: {formatBRL(Number(p.value))}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function DonutTooltip({ active, payload }: TooltipProps) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div style={TOOLTIP_STYLE}>
+      <p className="font-medium mb-1">{payload[0].name}</p>
+      <p>{formatBRL(Number(payload[0].value))}</p>
+    </div>
+  );
+}
+
+/** Lê um campo de texto do item clicado num gráfico do recharts. */
+function campo(d: unknown, chave: string): string | undefined {
+  if (d && typeof d === "object" && chave in d) {
+    const v = (d as Record<string, unknown>)[chave];
+    return typeof v === "string" ? v : undefined;
+  }
+  return undefined;
+}
+
 export default function FinanceiroPage() {
   const ocultarKey = useOcultarValores() ? "oculto" : "visivel"; // re-renderiza a página e força os gráficos a recalcular quando o olho muda
   const { data, loading, error, refresh } = useFinanceiro();
+  const { config } = useFinanceiroLocal();
   const [modal, setModal] = useState<{
     title: string;
     content: React.ReactNode;
@@ -58,26 +138,41 @@ export default function FinanceiroPage() {
   const [showAllTransacoes, setShowAllTransacoes] = useState(false);
   const [filtroForma, setFiltroForma] = useState<string | null>(null);
 
-  const resumo = data?.resumo;
-  const transacoes = data?.transacoes || [];
-  const formasPagamento = data?.formasPagamento || [];
-  const comandas = data?.comandas || [];
-  const dashboardGeral = data?.dashboardGeral;
-  const grafico = data?.grafico || [];
+  const transacoes = useMemo(() => data?.transacoes ?? [], [data]);
+  const formasPagamento = data?.formasPagamento ?? [];
+  const comandas = useMemo(() => data?.comandas ?? [], [data]);
+  const grafico = data?.grafico ?? [];
 
-  const faturamentoBruto = dashboardGeral?.totalBruto || resumo?.totalBruto || 0;
-  const faturamentoLiquido = dashboardGeral?.totalBrutoReal || resumo?.totalLiquido || 0;
-  const taxas = faturamentoBruto - faturamentoLiquido;
+  // Faturamento = comandas (regra única em src/lib/formato.ts).
+  const faturamentoBruto = faturamentoComandas(data);
+  const nComandas = qtdComandas(comandas);
+
+  // O AppBarber das lojas não registra a taxa da maquininha (líquido vem igual
+  // ao bruto). Quando a comanda não traz taxa, ela é estimada pela forma de
+  // pagamento com os % configurados (mesma regra do Fluxo de Caixa / DRE).
+  const { taxas, taxaEstimada } = useMemo(() => {
+    let total = 0;
+    let estimada = false;
+    for (const c of comandas) {
+      const informada = c.valorBruto - c.valorReal;
+      if (informada > 0.009) total += informada;
+      else {
+        const t = taxaPorForma(c.tipoPagamento, c.valorBruto, config);
+        if (t > 0) estimada = true;
+        total += t;
+      }
+    }
+    return { taxas: Math.round(total * 100) / 100, taxaEstimada: estimada };
+  }, [comandas, config]);
+  const faturamentoLiquido = faturamentoBruto - taxas;
+  const rotuloTaxas = taxaEstimada ? "Taxas (estimada pela forma de pagamento)" : "Taxas";
 
   const porDia = useMemo(
     () => agruparTransacoesPorDia(transacoes),
     [transacoes]
   );
 
-  const ticketMedio =
-    comandas.length > 0
-      ? faturamentoBruto / comandas.length
-      : 0;
+  const ticketMedio = ticketMedioComandas(data);
 
   const totalFormasPgto = formasPagamento.reduce(
     (s, f) => s + f.totalBruto,
@@ -240,6 +335,13 @@ export default function FinanceiroPage() {
   function openFormaModal(tipo: string) {
     const cmds = comandas.filter((c) => c.tipoPagamento === tipo);
     const txs = transacoes.filter((t) => t.tipoPagamento === tipo);
+    const brutoForma = cmds.length > 0
+      ? cmds.reduce((s, c) => s + c.valorBruto, 0)
+      : formasPagamento.find((f) => f.tipoPagamento === tipo)?.totalBruto ?? 0;
+    const taxaForma = cmds.reduce((s, c) => {
+      const informada = c.valorBruto - c.valorReal;
+      return s + (informada > 0.009 ? informada : taxaPorForma(c.tipoPagamento, c.valorBruto, config));
+    }, 0);
     setModal({
       title: `${pgtoIcon(tipo)} ${tipo}`,
       content: (
@@ -257,19 +359,19 @@ export default function FinanceiroPage() {
           <div className="flex justify-between py-2 border-b border-card-border/50">
             <span className="text-sm text-muted">Total Bruto</span>
             <span className="font-medium text-success">
-              {formatBRL(txs.reduce((s, t) => s + t.valorBruto, 0))}
+              {formatBRL(brutoForma)}
             </span>
           </div>
           <div className="flex justify-between py-2 border-b border-card-border/50">
-            <span className="text-sm text-muted">Total Taxas</span>
+            <span className="text-sm text-muted">Taxa estimada pela forma de pagamento</span>
             <span className="font-medium text-warning">
-              {formatBRL(txs.reduce((s, t) => s + t.valorTaxa, 0))}
+              {formatBRL(taxaForma)}
             </span>
           </div>
           <div className="flex justify-between py-2">
             <span className="text-sm text-muted">Total Líquido</span>
             <span className="font-medium text-success">
-              {formatBRL(txs.reduce((s, t) => s + t.valorLiquido, 0))}
+              {formatBRL(brutoForma - taxaForma)}
             </span>
           </div>
         </div>
@@ -334,56 +436,6 @@ export default function FinanceiroPage() {
     value: f.totalBruto,
   }));
 
-  // Custom tooltip for bar charts
-  const DayBarTooltip = ({ active, payload, label }: any) => {
-    if (!active || !payload?.length) return null;
-    return (
-      <div style={TOOLTIP_STYLE as React.CSSProperties}>
-        <p className="font-medium mb-1">{label}</p>
-        <p>{formatBRL(payload[0].value)}</p>
-      </div>
-    );
-  };
-
-  const FormaBarTooltip = ({ active, payload }: any) => {
-    if (!active || !payload?.length) return null;
-    return (
-      <div style={TOOLTIP_STYLE as React.CSSProperties}>
-        <p className="font-medium mb-1">{payload[0].payload.name}</p>
-        <p>{formatBRL(payload[0].value)}</p>
-        {totalFormasPgto > 0 && (
-          <p className="text-xs mt-1" style={{ color: "#9ca3af" }}>
-            {((payload[0].value / totalFormasPgto) * 100).toFixed(1)}%
-          </p>
-        )}
-      </div>
-    );
-  };
-
-  const MonthBarTooltip = ({ active, payload, label }: any) => {
-    if (!active || !payload?.length) return null;
-    return (
-      <div style={TOOLTIP_STYLE as React.CSSProperties}>
-        <p className="font-medium mb-1">{label}</p>
-        {payload.map((p: any, i: number) => (
-          <p key={i} style={{ color: p.color }}>
-            {p.name}: {formatBRL(p.value)}
-          </p>
-        ))}
-      </div>
-    );
-  };
-
-  const DonutTooltip = ({ active, payload }: any) => {
-    if (!active || !payload?.length) return null;
-    return (
-      <div style={TOOLTIP_STYLE as React.CSSProperties}>
-        <p className="font-medium mb-1">{payload[0].name}</p>
-        <p>{formatBRL(payload[0].value)}</p>
-      </div>
-    );
-  };
-
   // Horizontal bar data for formas de pagamento
   const formaBarData = formasPagamento.map((f) => ({
     name: f.tipoPagamento,
@@ -412,7 +464,7 @@ export default function FinanceiroPage() {
         {/* 1. Hero Figure */}
         <div className="bg-card-bg border border-card-border rounded-xl p-8 text-center">
           <p className="text-muted text-sm uppercase tracking-wider mb-2">
-            Faturamento Bruto
+            Faturamento Bruto (comandas: serviços + produtos)
           </p>
           <p className="text-5xl font-bold text-success leading-tight">
             {formatBRL(faturamentoBruto)}
@@ -425,7 +477,7 @@ export default function FinanceiroPage() {
               </span>
             </span>
             <span className="text-muted">
-              Taxas:{" "}
+              {rotuloTaxas}:{" "}
               <span className="text-warning font-medium">
                 {formatBRL(taxas)}
               </span>
@@ -448,7 +500,7 @@ export default function FinanceiroPage() {
             color="success"
           />
           <MetricCard
-            title="Taxas"
+            title={rotuloTaxas}
             value={formatBRL(taxas)}
             icon={TrendingDown}
             color="warning"
@@ -456,7 +508,7 @@ export default function FinanceiroPage() {
           <MetricCard
             title="Ticket Médio"
             value={formatBRL(ticketMedio)}
-            subtitle={`${comandas.length} comandas`}
+            subtitle={`${nComandas} comandas`}
             icon={CreditCard}
             color="accent"
           />
@@ -499,8 +551,9 @@ export default function FinanceiroPage() {
                     fill="#2a78d6"
                     radius={[4, 4, 0, 0]}
                     cursor="pointer"
-                    onClick={(data: any) => {
-                      if (data?.dia) openDayModal(data.dia);
+                    onClick={(d: unknown) => {
+                      const dia = campo(d, "dia");
+                      if (dia) openDayModal(dia);
                     }}
                   />
                 </BarChart>
@@ -549,7 +602,7 @@ export default function FinanceiroPage() {
                       fill="#2a78d6"
                       radius={[4, 4, 0, 0]}
                       cursor="pointer"
-                      onClick={(_: any, index: number) => {
+                      onClick={(_: unknown, index: number) => {
                         if (grafico[index]) openMonthModal(grafico[index]);
                       }}
                     />
@@ -559,7 +612,7 @@ export default function FinanceiroPage() {
                       fill="#eb6834"
                       radius={[4, 4, 0, 0]}
                       cursor="pointer"
-                      onClick={(_: any, index: number) => {
+                      onClick={(_: unknown, index: number) => {
                         if (grafico[index]) openMonthModal(grafico[index]);
                       }}
                     />
@@ -637,13 +690,14 @@ export default function FinanceiroPage() {
                       tick={{ fill: "#6b7280", fontSize: 12 }}
                       width={75}
                     />
-                    <Tooltip content={<FormaBarTooltip />} cursor={{ fill: "rgba(255,255,255,0.05)" }} />
+                    <Tooltip content={<FormaBarTooltip total={totalFormasPgto} />} cursor={{ fill: "rgba(255,255,255,0.05)" }} />
                     <Bar
                       dataKey="value"
                       radius={[0, 4, 4, 0]}
                       cursor="pointer"
-                      onClick={(data: any) => {
-                        if (data?.name) setFiltroForma(data.name);
+                      onClick={(d: unknown) => {
+                        const nome = campo(d, "name");
+                        if (nome) setFiltroForma(nome);
                       }}
                     >
                       {formaBarData.map((_, index) => (
@@ -671,8 +725,9 @@ export default function FinanceiroPage() {
                       paddingAngle={3}
                       dataKey="value"
                       cursor="pointer"
-                      onClick={(data: any) => {
-                        if (data?.name) openFormaModal(data.name);
+                      onClick={(d: unknown) => {
+                        const nome = campo(d, "name");
+                        if (nome) openFormaModal(nome);
                       }}
                     >
                       {donutData.map((_, index) => (

@@ -5,12 +5,16 @@ import { verificarToken, GATE_COOKIE } from "@/lib/gate";
 // A extensão do Chrome usa /api/auth/sync-cookie e /api/auth/status sem cookie
 // do dashboard — o sync-cookie tem seu próprio x-sync-token; o status só lista
 // nomes de loja (nada sensível), então pode ficar aberto.
+// O /api/cron/keepalive é chamado pelo cron-job.org, que não tem o cookie do
+// portão: a própria rota exige o CRON_SECRET (header Bearer ou ?key=) ou o
+// cookie do portão (ping das abas abertas do dashboard).
 const PUBLICAS = [
   "/entrar",
   "/api/gate/login",
   "/api/gate/logout",
   "/api/auth/sync-cookie",
   "/api/auth/status",
+  "/api/cron/keepalive",
 ];
 
 function ehPublica(path: string): boolean {

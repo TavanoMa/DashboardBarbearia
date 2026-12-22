@@ -26,7 +26,6 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  Legend,
 } from "recharts";
 import Header from "@/components/Header";
 import MetricCard from "@/components/MetricCard";
@@ -43,12 +42,8 @@ import {
 import { useOcultarValores } from "@/lib/ocultar";
 import { useAgendamentos } from "@/hooks/useAgendamentos";
 import { useFinanceiro } from "@/hooks/useFinanceiro";
-import {
-  calcularMetricas,
-  agruparPorProfissional,
-  agruparPorServico,
-  agruparPorFormaPgto,
-} from "@/lib/parser";
+import { calcularMetricas } from "@/lib/parser";
+import { faturamentoComandas, ticketMedioComandas, qtdComandas, formasDasComandas, ROTULO_AGENDA } from "@/lib/formato";
 import type { Agendamento } from "@/lib/types";
 
 // ---------------------------------------------------------------------------
@@ -194,26 +189,10 @@ function buildServicoChart(agendamentos: Agendamento[]): ServicoChartItem[] {
     .sort((a, b) => b.qty - a.qty);
 }
 
-function buildPgtoDonut(
-  finFormas: { tipoPagamento: string; totalBruto: number }[] | undefined,
-  agFormas: { forma: string; qty: number; total: number }[]
-): PgtoChartItem[] {
-  if (finFormas && finFormas.length > 0) {
-    const items = finFormas
-      .map((f) => ({ forma: f.tipoPagamento, total: f.totalBruto, qty: 1 }))
-      .sort((a, b) => b.total - a.total);
-    if (items.length <= 5) return items;
-    const top4 = items.slice(0, 4);
-    const rest = items.slice(4);
-    const outrosTotal = rest.reduce((s, r) => s + r.total, 0);
-    return [...top4, { forma: "Outros", total: outrosTotal, qty: rest.length }];
-  }
-  const items = agFormas
-    .map((f) => ({ forma: f.forma, total: f.total, qty: f.qty }))
-    .sort((a, b) => b.total - a.total);
-  if (items.length <= 5) return items;
-  const top4 = items.slice(0, 4);
-  const rest = items.slice(4);
+function buildPgtoDonut(formas: { forma: string; total: number; qty: number }[]): PgtoChartItem[] {
+  if (formas.length <= 5) return formas;
+  const top4 = formas.slice(0, 4);
+  const rest = formas.slice(4);
   const outrosTotal = rest.reduce((s, r) => s + r.total, 0);
   const outrosQty = rest.reduce((s, r) => s + r.qty, 0);
   return [...top4, { forma: "Outros", total: outrosTotal, qty: outrosQty }];
@@ -274,26 +253,19 @@ export default function DashboardPage() {
 
   // Computed data
   const metricas = useMemo(() => calcularMetricas(agendamentos), [agendamentos]);
-  const formasPgto = useMemo(() => agruparPorFormaPgto(agendamentos), [agendamentos]);
 
-  // formasPagamento sums ALL methods (card + PIX + cash);
-  // resumo.totalBruto only counts card transactions.
-  const faturamentoBruto = (() => {
-    if (finData?.formasPagamento && finData.formasPagamento.length > 0) {
-      return finData.formasPagamento.reduce((sum, f) => sum + f.totalBruto, 0);
-    }
-    return finData?.resumo?.totalBruto || metricas.faturamentoRealizado;
-  })();
+  // Faturamento e ticket vêm das comandas (regra única em src/lib/formato.ts).
+  // A agenda só alimenta contagens e os gráficos de "serviços realizados".
+  const faturamentoBruto = faturamentoComandas(finData);
+  const ticketMedio = ticketMedioComandas(finData);
+  const nComandas = qtdComandas(finData?.comandas);
 
   const dailyData = useMemo(() => buildDailyChart(agendamentos), [agendamentos]);
   const hourlyData = useMemo(() => buildHourlyChart(agendamentos), [agendamentos]);
   const statusData = useMemo(() => buildStatusData(agendamentos), [agendamentos]);
   const profData = useMemo(() => buildProfissionalChart(agendamentos), [agendamentos]);
   const servicoData = useMemo(() => buildServicoChart(agendamentos), [agendamentos]);
-  const pgtoData = useMemo(
-    () => buildPgtoDonut(finData?.formasPagamento, formasPgto),
-    [finData?.formasPagamento, formasPgto]
-  );
+  const pgtoData = useMemo(() => buildPgtoDonut(formasDasComandas(finData)), [finData]);
 
   const totalStatus = statusData.reduce((s, d) => s + d.value, 0);
   const pgtoTotal = pgtoData.reduce((s, d) => s + d.total, 0);
@@ -344,14 +316,15 @@ export default function DashboardPage() {
             <DollarSign size={28} className="text-success" />
           </div>
           <div className="flex-1">
-            <p className="text-muted text-sm">Faturamento Bruto</p>
+            <p className="text-muted text-sm">Faturamento (comandas: serviços + produtos)</p>
             <p className="text-5xl font-bold mt-1 tracking-tight">{formatBRL(faturamentoBruto)}</p>
             <p className="text-muted text-sm mt-2">
-              Ticket medio:{" "}
-              <span className="text-foreground font-semibold">{formatBRL(metricas.ticketMedio)}</span>
+              Ticket médio:{" "}
+              <span className="text-foreground font-semibold">{formatBRL(ticketMedio)}</span>
+              <span className="ml-1">({nComandas} comandas)</span>
               {metricas.faturamentoPrevisto > 0 && (
                 <span className="ml-4">
-                  Previsto:{" "}
+                  Previsto na agenda:{" "}
                   <span className="text-accent font-semibold">
                     {formatBRL(metricas.faturamentoPrevisto)}
                   </span>
@@ -396,7 +369,7 @@ export default function DashboardPage() {
             <MetricCard
               title="Realizados"
               value={metricas.realizados}
-              subtitle={`${formatBRL(metricas.faturamentoRealizado)} faturado`}
+              subtitle={`${formatBRL(metricas.faturamentoRealizado)} em serviços (agenda)`}
               icon={CheckCircle}
               color="success"
             />
@@ -414,13 +387,13 @@ export default function DashboardPage() {
                 return true;
               });
               openModal(
-                `Clientes Unicos (${deduped.length})`,
+                `Clientes Únicos (${deduped.length})`,
                 <AppointmentList items={deduped} />
               );
             }}
           >
             <MetricCard
-              title="Clientes Unicos"
+              title="Clientes Únicos"
               value={metricas.clientesUnicos}
               icon={Users}
               color="accent"
@@ -461,7 +434,7 @@ export default function DashboardPage() {
           <div className="lg:col-span-2 bg-card-bg border border-card-border rounded-xl p-5">
             <h3 className="font-semibold mb-4 flex items-center gap-2">
               <BarChart3 size={18} className="text-accent" />
-              Faturamento por Dia
+              {ROTULO_AGENDA} por dia
             </h3>
             {dailyData.length > 0 ? (
               <ResponsiveContainer key={ocultarKey} width="100%" height={280}>
@@ -484,7 +457,7 @@ export default function DashboardPage() {
                   />
                   <Tooltip
                     contentStyle={TOOLTIP_STYLE}
-                    formatter={(value) => [formatBRL(Number(value)), "Faturamento"]}
+                    formatter={(value) => [formatBRL(Number(value)), "Serviços (agenda)"]}
                     cursor={{ fill: "rgba(255,255,255,0.05)" }}
                   />
                   <Bar
@@ -492,7 +465,7 @@ export default function DashboardPage() {
                     fill={CATEGORICAL[0]}
                     radius={[4, 4, 0, 0]}
                     cursor="pointer"
-                    onClick={(_data, _index, e) => {
+                    onClick={(_data) => {
                       const d = _data as unknown as DailyChartItem;
                       openModal(
                         `Dia ${d.dia} - ${formatBRL(d.valor)}`,
@@ -584,7 +557,7 @@ export default function DashboardPage() {
         <div className="bg-card-bg border border-card-border rounded-xl p-5">
           <h3 className="font-semibold mb-4 flex items-center gap-2">
             <Clock size={18} className="text-accent" />
-            Faturamento por Horario
+            {ROTULO_AGENDA} por horário
           </h3>
           {hourlyData.length > 0 ? (
             <ResponsiveContainer key={ocultarKey} width="100%" height={280}>
@@ -607,7 +580,7 @@ export default function DashboardPage() {
                 />
                 <Tooltip
                   contentStyle={TOOLTIP_STYLE}
-                  formatter={(value) => [formatBRL(Number(value)), "Faturamento"]}
+                  formatter={(value) => [formatBRL(Number(value)), "Serviços (agenda)"]}
                 />
                 <Line
                   type="monotone"
@@ -635,14 +608,14 @@ export default function DashboardPage() {
         </div>
 
         {/* ============================================================= */}
-        {/* ROW: Top Profissionais + Top Servicos + Formas de Pagamento */}
+        {/* ROW: Top Profissionais + Top Serviços + Formas de Pagamento */}
         {/* ============================================================= */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Top Profissionais */}
           <div className="bg-card-bg border border-card-border rounded-xl p-5">
             <h3 className="font-semibold mb-4 flex items-center gap-2">
               <TrendingUp size={18} className="text-accent" />
-              Top Profissionais
+              Top Profissionais <span className="text-xs font-normal text-muted">(serviços na agenda)</span>
             </h3>
             {profData.length > 0 ? (
               <ResponsiveContainer key={ocultarKey} width="100%" height={profData.length * 48 + 20}>
@@ -668,7 +641,7 @@ export default function DashboardPage() {
                   />
                   <Tooltip
                     contentStyle={TOOLTIP_STYLE}
-                    formatter={(value) => [formatBRL(Number(value)), "Faturamento"]}
+                    formatter={(value) => [formatBRL(Number(value)), "Serviços (agenda)"]}
                     cursor={{ fill: "rgba(255,255,255,0.05)" }}
                   />
                   <Bar
@@ -691,11 +664,11 @@ export default function DashboardPage() {
             )}
           </div>
 
-          {/* Top Servicos */}
+          {/* Top Serviços */}
           <div className="bg-card-bg border border-card-border rounded-xl p-5">
             <h3 className="font-semibold mb-4 flex items-center gap-2">
               <Scissors size={18} className="text-accent" />
-              Top Servicos
+              Top Serviços
             </h3>
             {servicoData.length > 0 ? (
               <ResponsiveContainer key={ocultarKey} width="100%" height={servicoData.length * 48 + 20}>
@@ -750,7 +723,7 @@ export default function DashboardPage() {
           <div className="bg-card-bg border border-card-border rounded-xl p-5">
             <h3 className="font-semibold mb-4 flex items-center gap-2">
               <CreditCard size={18} className="text-accent" />
-              Formas de Pagamento
+              Formas de Pagamento <span className="text-xs font-normal text-muted">(comandas)</span>
             </h3>
             {pgtoData.length > 0 ? (
               <div className="flex flex-col items-center">

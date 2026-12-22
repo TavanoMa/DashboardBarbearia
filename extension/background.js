@@ -110,9 +110,22 @@ async function syncNow(trigger) {
         "content-type": "application/json",
         "x-sync-token": syncToken,
       },
-      body: JSON.stringify({ storeId, phpSessionId, appblzId, source: trigger || "auto" }),
+      body: JSON.stringify({
+        storeId,
+        phpSessionId,
+        appblzId,
+        source: trigger || "auto",
+        // O servidor registra o motivo no histórico (/api/diagnostics) — é assim
+        // que dá pra ver se a renovação de 45 em 45 min está rodando.
+        motivo: trigger || "outro",
+      }),
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 409 && data.kept) {
+      // Cookie deste navegador está pior que o que o dashboard já tem — o servidor manteve o bom.
+      await setStatus({ type: "warn", message: data.error || "Cookie atual do dashboard mantido" });
+      return { ok: true, kept: true };
+    }
     if (!res.ok) {
       await setStatus({
         type: "error",
@@ -170,13 +183,28 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 });
 
-// Sanity check de hora em hora — se o cookie ainda estiver válido no browser,
-// manda pro dashboard de novo (segura contra "cookie novo que a gente perdeu").
-chrome.alarms.create("periodicSync", { periodInMinutes: 60 });
-// Auto-refresh a cada 45 min — abre uma aba invisível no AppBarber, deixa o
-// navegador renovar os cookies (que o servidor NÃO renova via API), captura
-// e sincroniza. Precisa do Chrome aberto + já logado no AppBarber nesse profile.
-chrome.alarms.create("autoRefresh", { periodInMinutes: 45 });
+// Alarmes. O service worker do Manifest V3 dorme e acorda o tempo todo; cada
+// vez que acorda este arquivo roda de novo. Recriar o alarme aqui (como antes)
+// reiniciava a contagem — o de 45 min nunca chegava a disparar. Agora só cria
+// se ainda não existir.
+//   periodicSync (60 min): reenvia o cookie atual (segura "cookie novo perdido").
+//   autoRefresh  (45 min): abre o AppBarber em segundo plano para o navegador
+//     renovar os cookies (o servidor NÃO renova via API), captura e sincroniza.
+//     Precisa do Chrome aberto e já logado no AppBarber neste perfil.
+const ALARMES = { periodicSync: 60, autoRefresh: 45 };
+
+async function garantirAlarmes() {
+  for (const [nome, minutos] of Object.entries(ALARMES)) {
+    const existente = await chrome.alarms.get(nome);
+    if (!existente || existente.periodInMinutes !== minutos) {
+      await chrome.alarms.create(nome, { periodInMinutes: minutos, delayInMinutes: minutos });
+    }
+  }
+}
+
+chrome.runtime.onInstalled.addListener(() => garantirAlarmes());
+chrome.runtime.onStartup.addListener(() => garantirAlarmes());
+garantirAlarmes();
 
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === "periodicSync") syncNow("periodic");
@@ -192,11 +220,28 @@ async function autoRefresh() {
   // Abre aba invisível no AppBarber. O Chrome vai mandar os cookies atuais;
   // se estiverem válidos, o AppBarber renova tudo e devolve a home logada;
   // se expiraram, cai no login (nesse caso só não consegue renovar — não quebra).
+  // Com alguma janela aberta: aba em segundo plano. Sem nenhuma (Chrome só na
+  // bandeja): uma janela minimizada, sem foco, que é fechada no fim.
   let tab;
+  let janelaCriada = null;
   try {
-    tab = await chrome.tabs.create({ url: APPBARBER_URL, active: false });
+    const janelas = await chrome.windows.getAll({ windowTypes: ["normal"] });
+    if (janelas.length > 0) {
+      tab = await chrome.tabs.create({ url: APPBARBER_URL, active: false });
+    } else {
+      janelaCriada = await chrome.windows.create({
+        url: APPBARBER_URL,
+        state: "minimized",
+        focused: false,
+      });
+      tab = janelaCriada.tabs && janelaCriada.tabs[0];
+    }
   } catch (err) {
     console.warn("[autoRefresh] falha ao abrir aba:", err);
+    return;
+  }
+  if (!tab) {
+    if (janelaCriada) chrome.windows.remove(janelaCriada.id).catch(() => {});
     return;
   }
 
@@ -220,8 +265,9 @@ async function autoRefresh() {
   // Força sincronização do cookie novo.
   await syncNow("autoRefresh");
 
-  // Fecha a aba invisível.
+  // Fecha o que abriu.
   try {
-    await chrome.tabs.remove(tab.id);
+    if (janelaCriada) await chrome.windows.remove(janelaCriada.id);
+    else await chrome.tabs.remove(tab.id);
   } catch {}
 }

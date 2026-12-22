@@ -56,8 +56,10 @@ export function useFinanceiro(opts: UseFinanceiroOptions = {}) {
   }, [dataIni, dataFim, store]);
 
   useEffect(() => {
+    // Busca dados do AppBarber (sistema externo) quando período/loja mudam.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchData();
-  }, [dataIni, dataFim, store]);
+  }, [fetchData]);
 
   return { data, loading, error, refresh: () => fetchData() };
 }

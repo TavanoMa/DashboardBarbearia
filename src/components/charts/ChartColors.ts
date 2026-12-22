@@ -47,14 +47,15 @@ export const GRID_STYLE = {
 } as const;
 
 import { isOcultar, MASCARA } from "@/lib/ocultar";
+import { brl } from "@/lib/financeiro";
 
 export function formatBRL(value: number): string {
   if (isOcultar()) return `R$ ${MASCARA}`;
-  return `R$ ${value.toFixed(2).replace(".", ",")}`;
+  return brl(value);
 }
 
 export function formatBRLShort(value: number): string {
   if (isOcultar()) return `R$ ${MASCARA}`;
-  if (value >= 1000) return `R$${(value / 1000).toFixed(1)}k`;
-  return `R$${value.toFixed(0)}`;
+  if (Math.abs(value) >= 1000) return `R$ ${(value / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mil`;
+  return `R$ ${Math.round(value).toLocaleString("pt-BR")}`;
 }
